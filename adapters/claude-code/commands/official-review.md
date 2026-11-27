@@ -67,6 +67,6 @@ python3 "<机制根>/adapters/codex/skills/claude-review/scripts/review.py" diff
    diff 的 `manifest.stages` 只有 `review`。按 `manifest.sources.review` 重组冻结的
    `scope-changes.jsonl`，核对覆盖所列文件。
 
-完整读取 `report.md`，按 R6 逐条裁决，标注「官方评审 · `<service>` · `<model>`（requested_only）」。
+完整读取 `report.md`，按 R6 逐条裁决。底层通道仍为 `official_api`。当 `service=token_plan` 时标注「官方评审 · 订阅（千问 Token Plan）· `<model>`（requested_only）」。当 `service` 为 `qwen`、`kimi` 或 `deepseek` 时标注「官方评审 · 官方 API（`<厂商>`）· `<model>`（requested_only）」，厂商分别填千问按量、Kimi、DeepSeek。
 执行器按型号设置思考深度，例如 `qwen4-max` 为 `high`、`kimi-k3` 为 `medium`。
 R3 风险档不改变此值，汇报以各阶段记录中的 `requested_effort` 为准。

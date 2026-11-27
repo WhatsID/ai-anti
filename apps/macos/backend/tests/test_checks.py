@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import checks
 from config_store import Store, StoreError, atomic
 import model_services
+from token_plan_accounts import BACKUP_KEY
 ROOT = Path(__file__).resolve().parents[4]
 AGY_PLUGIN = Path('adapters/agy/plugin')
 
@@ -39,37 +40,190 @@ class CheckTests(unittest.TestCase):
         link.symlink_to(checkout / AGY_PLUGIN, target_is_directory=True)
         return link
 
-    def test_claude_official_checks_stop_before_reading_credentials_or_running_cli(self):
+    def test_claude_official_missing_review_stops_local_and_real_before_preflight(self):
+        store = Store(self.root)
+        atomic(store.paths['ai'], json.dumps({
+            'review': {'channels': ['official_api', 'codex']},
+            'codex_relay': {'official_review': dict(service='deepseek', model='deepseek-v4-pro')},
+        }).encode())
+        with patch.object(store, 'outputs') as outputs, patch.object(store, 'credential_status') as credentials, \
+             patch('checks.tempfile.TemporaryDirectory') as temporary, patch('checks.run') as run:
+            for check in (checks.local, checks.real):
+                with self.subTest(check=check.__name__):
+                    with self.assertRaisesRegex(checks.CheckError, 'Claude 官方评审服务未配置'):
+                        check(store, ROOT)
+            for mocked in (outputs, credentials, temporary, run):
+                mocked.assert_not_called()
+
+    def test_claude_official_solo_skips_save_preview_credentials_and_codex(self):
+        store = Store(self.root)
+        profiles = {name: model_services.blank(name) for name in model_services.IDS}
+        config = dict(relay={'default_mode': 'solo'},
+                      model_services=dict(version=1, active_api='custom_api', profiles=profiles),
+                      plugins={'qwen': profiles['custom_api']},
+                      token_plan_accounts=dict(version=1, auto_failover=True,
+                                               backup=dict(credential_paths=[], credential_key=BACKUP_KEY)))
+        token = dict(service='token_plan', model='qwen4-max')
+        for channel, routes in (
+            ('official_api', {'official_review': token}),
+            ('codex', {'implementation': dict(token, provider='official_api')}),
+        ):
+            with self.subTest(channel=channel):
+                atomic(store.paths['ai'], json.dumps(dict(
+                    config, review={'channels': [channel]}, claude_relay=routes)).encode())
+                if channel == 'codex':
+                    atomic(store.paths['secrets'], b'{}')
+                read_bytes = Path.read_bytes
+
+                def read_config_only(path):
+                    self.assertNotEqual(path, store.paths['secrets'])
+                    return read_bytes(path)
+
+                with patch.object(Path, 'read_bytes', read_config_only), \
+                     patch.object(store, 'outputs', wraps=store.outputs) as outputs, \
+                     patch.object(store, 'credential_status') as credentials, \
+                     patch('checks.discover', side_effect={'claude': 'fixture-claude'}.__getitem__) as discover, \
+                     patch('checks.run', return_value=0) as run:
+                    result = checks.local(store, ROOT)
+                self.assertIn('本地检查通过；实施：停用独立实施', result['message'])
+                outputs.assert_not_called()
+                credentials.assert_not_called()
+                discover.assert_called_once_with('claude')
+                self.assertEqual(run.call_args.args[0], ['fixture-claude', '--version'])
+
+    def test_claude_official_local_uses_claude_slots_and_checks_both_codex_version_pins(self):
         store = Store(self.root)
         review = dict(service='kimi', model='kimi-k3')
-        implementation = dict(provider='official_api', service='deepseek', model='deepseek-flash')
-        decoy = dict(service='qwen', model='qwen4-max')
-        secret = store.paths['secrets']
-        atomic(secret, b'{"kimi":{"value":"fixture-only"}}')
-        read_bytes = Path.read_bytes
+        implementation = dict(provider='codex', model='gpt-6.2-sol')
+        config = {'review': {'channels': ['official_api']},
+                  'claude_relay': dict(official_review=review, implementation=implementation),
+                  'codex_relay': {'official_review': dict(service='deepseek', model='deepseek-v4-pro')}}
+        atomic(store.paths['ai'], json.dumps(config).encode())
 
-        def read_config_only(path):
-            if path == secret:
-                self.fail('read credentials via read_bytes')
-            return read_bytes(path)
+        def version_only(argv, cwd, log):
+            self.assertEqual(argv[1:], ['--version'])
+            log.write_text('codex-cli 0.169.1')
+            return 0
 
-        for channel, claude, mode in (
-            ('official_api', {'official_review': review}, 'rules'),
-            ('codex', {'implementation': implementation}, 'rules'),
-            ('codex', {'implementation': implementation}, 'solo'),
-        ):
-            atomic(store.paths['ai'], json.dumps({'review': {'channels': [channel]},
-                   'claude_relay': claude, 'codex_relay': {'official_review': decoy},
-                   'relay': {'default_mode': mode}}).encode())
-            with patch.object(Path, 'read_text', side_effect=AssertionError('read credentials via read_text')), \
-                 patch.object(Path, 'read_bytes', read_config_only), \
-                 patch.object(store, 'credential_status', side_effect=AssertionError('looked up credentials')), \
-                 patch('checks.run', side_effect=AssertionError('launched CLI')):
-                self.assertIsNone(checks.official_review(store.read()['values']))
-                for check in (checks.local, checks.real):
-                    with self.subTest(channel=channel, mode=mode, check=check.__name__):
-                        with self.assertRaisesRegex(checks.CheckError, 'App 检测待二期'):
-                            check(store, ROOT)
+        with patch('checks.discover', side_effect=lambda name: name), patch('checks.run', side_effect=version_only), \
+             patch('checks.check_claude_codex_version', wraps=checks.check_claude_codex_version) as native, \
+             patch('checks.check_responses_codex_version', wraps=checks.check_responses_codex_version) as responses:
+            atomic(store.paths['secrets'], b'{"deepseek":{"value":"decoy-fixture"}}')
+            with self.assertRaisesRegex(checks.CheckError, '评审服务凭证'):
+                checks.local(store, ROOT)
+            atomic(store.paths['secrets'], b'{"kimi":{"value":"review-fixture"}}')
+            reply = checks.local(store, ROOT)
+        native.assert_called_once()
+        responses.assert_called_once()
+        self.assertIn('实施：Codex · gpt-6.2-sol · 关联工作树实施；评审：官方 API（Kimi） · kimi-k3', reply['message'])
+
+    def test_claude_official_local_checks_subscription_accounts_and_vendor_implementation(self):
+        store = Store(self.root)
+        profiles = {name: model_services.blank(name) for name in model_services.IDS}
+        token = dict(provider='official_api', service='token_plan', model='deepseek-v4-pro')
+        vendor = dict(provider='official_api', service='deepseek', model='deepseek-flash')
+        primary = profiles['token_plan']
+        primary['credential_paths'] = [model_services.OWN_CREDENTIAL_PATH]
+        backup = dict(credential_paths=[model_services.OWN_CREDENTIAL_PATH], credential_key=BACKUP_KEY)
+        config = dict(review={'channels': ['same-family']},
+                      claude_relay={'implementation': token},
+                      model_services=dict(version=1, active_api='token_plan', profiles=profiles),
+                      plugins={'qwen': primary},
+                      token_plan_accounts=dict(version=1, auto_failover=False, backup=backup))
+
+        def check():
+            atomic(store.paths['ai'], json.dumps(config).encode())
+            return checks.local(store, ROOT)
+
+        def version_only(argv, cwd, log):
+            self.assertEqual(argv[1:], ['--version'])
+            log.write_text('codex-cli 0.163.0')
+            return 0
+
+        with patch('checks.discover', side_effect=lambda name: name) as discover, \
+             patch('checks.run', side_effect=version_only):
+            with self.assertRaisesRegex(checks.CheckError, '实施.*凭证'):
+                check()
+            atomic(store.paths['secrets'], b'{"model_services":{"token_plan":{"value":"primary-fixture"}}}')
+            config['token_plan_accounts']['auto_failover'] = True
+            with self.assertRaisesRegex(StoreError, '自动切换需要'):
+                check()
+            atomic(store.paths['secrets'], json.dumps({
+                'model_services': {'token_plan': {'value': 'primary-fixture'},
+                                   'token_plan_backup': {'value': 'backup-fixture'}},
+            }).encode())
+            with patch('checks.validate_accounts', wraps=checks.validate_accounts) as accounts:
+                self.assertIn('deepseek-v4-pro · Responses', check()['message'])
+                config['review']['channels'] = ['official_api']
+                config['claude_relay'] = {'official_review': dict(service='token_plan', model='qwen4-max')}
+                self.assertIn('评审：订阅（千问 Token Plan） · qwen4-max', check()['message'])
+                self.assertEqual(accounts.call_count, 2)
+            config['token_plan_accounts']['auto_failover'] = False
+            config['review']['channels'] = ['same-family']
+            config['claude_relay'] = {'implementation': vendor}
+            with self.assertRaisesRegex(checks.CheckError, '实施厂商凭证'):
+                check()
+            atomic(store.paths['secrets'], b'{"deepseek":{"value":"implementation-fixture"}}')
+            discover.reset_mock()
+            self.assertIn('实施：官方 API（DeepSeek） · deepseek-flash · Chat Completions', check()['message'])
+            discover.assert_called_once_with('claude')
+
+    def test_claude_official_real_uses_its_relay_and_rejects_forged_evidence(self):
+        store = Store(self.root)
+        review = dict(service='kimi', model='kimi-k3')
+        config = {'review': {'channels': ['official_api']},
+                  'claude_relay': dict(official_review=review, implementation=dict(
+                      provider='official_api', service='deepseek', model='deepseek-flash')),
+                  'codex_relay': {'official_review': dict(service='deepseek', model='deepseek-v4-pro')}}
+        atomic(store.paths['ai'], json.dumps(config).encode())
+        evidence = dict(status='completed', completed=True, mode='diff', channel='qwen', relay='claude',
+                        executor='codex', wire_api='responses', service=review['service'],
+                        requested_model=review['model'], actual_model=None, model_evidence='requested_only')
+        artifacts = {name: dict(evidence) for name in ('status', 'manifest')}
+
+        def fake_run(argv, cwd, log, **kwargs):
+            if argv[0] != 'fixture-git':
+                self.assertEqual(Path(argv[1]).name, 'review.py')
+                self.assertEqual(argv[2], 'diff')
+                for flag, expected in (('--relay', 'claude'), ('--config', str(store.paths['ai'])),
+                                       ('--channel', 'official_api')):
+                    self.assertEqual(argv[argv.index(flag) + 1], expected)
+                self.assertNotIn('--responses-base-url', argv)
+                out = Path(argv[argv.index('--out') + 1])
+                out.mkdir()
+                for name, data in artifacts.items():
+                    (out / (name + '.json')).write_text(json.dumps(data))
+            return 0
+
+        with patch('checks.discover', side_effect={'git': 'fixture-git'}.__getitem__), \
+             patch('checks.run', side_effect=fake_run) as run:
+            atomic(store.paths['secrets'], b'{"deepseek":{"value":"decoy-fixture"}}')
+            with self.assertRaisesRegex(checks.CheckError, '评审服务凭证'):
+                checks.real(store, ROOT)
+            self.assertTrue(all(invocation.args[0][0] == 'fixture-git' for invocation in run.call_args_list))
+            atomic(store.paths['secrets'], b'{"kimi":{"value":"review-fixture"}}')
+            reply = checks.real(store, ROOT)
+            self.assertIn('评审：官方 API（Kimi） · kimi-k3（requested_only）', reply['message'])
+            self.assertIsNone(reply['actual_model'])
+            for name, artifact in artifacts.items():
+                for key, bad in (('relay', 'codex'), ('service', 'deepseek'), ('requested_model', 'deepseek-v4-pro'),
+                                 ('actual_model', 'kimi-k3'), ('model_evidence', 'actual')):
+                    with self.subTest(artifact=name, key=key):
+                        artifact[key] = bad
+                        with self.assertRaisesRegex(checks.CheckError, '证据'):
+                            checks.real(store, ROOT)
+                        artifact[key] = evidence[key]
+            profiles = {name: model_services.blank(name) for name in model_services.IDS}
+            profiles['token_plan']['credential_paths'] = [model_services.OWN_CREDENTIAL_PATH]
+            config.update(model_services=dict(version=1, active_api='token_plan', profiles=profiles),
+                          plugins={'qwen': profiles['token_plan']})
+            atomic(store.paths['secrets'], b'{"qwen":{"value":"fixture"},"model_services":{"token_plan":{"value":"fixture"}}}')
+            for service, label in (('token_plan', '订阅（千问 Token Plan）'), ('qwen', '官方 API（千问按量）')):
+                config['claude_relay']['official_review'] = dict(service=service, model='qwen4-max')
+                atomic(store.paths['ai'], json.dumps(config).encode())
+                for artifact in artifacts.values():
+                    artifact.update(service=service, requested_model='qwen4-max')
+                self.assertIn('评审：' + label + ' · qwen4-max（requested_only）', checks.real(store, ROOT)['message'])
 
     def test_agy_local_bin_discovery(self):
         local = self.root / '.local/bin/agy'
@@ -494,19 +648,19 @@ echo 'codex-cli 0.169.1'
                 checks.local(store, ROOT)
             secrets = {'kimi': {'value': 'fixture-kimi'}}
             atomic(store.paths['secrets'], json.dumps(secrets).encode())
-            with self.assertRaisesRegex(checks.CheckError, '实施 Token Plan 凭证'):
+            with self.assertRaisesRegex(checks.CheckError, '实施订阅（千问 Token Plan）凭证'):
                 checks.local(store, ROOT)
             secrets['model_services'] = {'token_plan': {'value': 'fixture-token'}}
             atomic(store.paths['secrets'], json.dumps(secrets).encode())
             reply = checks.local(store, ROOT)
-            self.assertIn('Token Plan · deepseek-v4.1-flash · Responses', reply['message'])
-            self.assertIn('kimi · kimi-k3', reply['message'])
+            self.assertIn('订阅（千问 Token Plan） · deepseek-v4.1-flash · Responses', reply['message'])
+            self.assertIn('官方 API（Kimi） · kimi-k3', reply['message'])
             version = 'codex-cli 9.0.0'
             with self.assertRaisesRegex(checks.CheckError, 'Codex Responses 要求'):
                 checks.local(store, ROOT)
             config['agy_relay'] = dict(review={'provider': 'codex'}, implementation=review)
             atomic(store.paths['ai'], json.dumps(config).encode())
-            self.assertIn('kimi · kimi-k3 · Chat Completions', checks.local(store, ROOT)['message'])
+            self.assertIn('官方 API（Kimi） · kimi-k3 · Chat Completions', checks.local(store, ROOT)['message'])
 
     def test_implementation_checks_independent_token_profile(self):
         store = self.api_store()
@@ -515,18 +669,18 @@ echo 'codex-cli 0.169.1'
         store.save(v, snap['fingerprints'])
         # Legacy custom API credentials cannot fulfill implementation Token Plan.
         with patch('checks.discover', return_value='/usr/bin/true'):
-            with self.assertRaisesRegex(checks.CheckError, '实施 Token Plan 凭证'):
+            with self.assertRaisesRegex(checks.CheckError, '实施订阅（千问 Token Plan）凭证'):
                 checks.local(store, str(ROOT))
         snap = store.read(); v = snap['values']
         store.save(v, snap['fingerprints'], secret_actions={'token_plan': {'action': 'replace', 'value': 'fixture-implementation-key'}})
         with patch('checks.discover', return_value='/usr/bin/true'):
             result = checks.local(store, str(ROOT))
-        self.assertIn('Token Plan · glm-5.3 · Responses', result['message'])
+        self.assertIn('订阅（千问 Token Plan） · glm-5.3 · Responses', result['message'])
         snap = store.read(); values = snap['values']; values['token_plan_implementation_model'] = 'qwen4-max'
         store.save(values, snap['fingerprints'])
         with patch.object(checks, 'discover', return_value='/usr/bin/true'):
             qwen4 = checks.local(store, ROOT)
-        self.assertIn('Token Plan · qwen4-max · Responses', qwen4['message'])
+        self.assertIn('订阅（千问 Token Plan） · qwen4-max · Responses', qwen4['message'])
         self.assertIn('未验证', qwen4['message'])
         self.assertIn('评审检测不能替代实施证据', result['message'])
         for host, mode in (('claude', 'rules'), ('codex', 'solo')):

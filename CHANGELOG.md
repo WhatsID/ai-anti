@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- AIAnti 为 Claude 主模型新增订阅（千问 Token Plan）与官方 API 评审和实施设置，支持保存、回读、本地配置检查和评审合成检测。旧 `qwen` 订阅保留独立回显，主动切换才更新评审首档。三个主模型统一服务名称，Claude 的 `solo` 官方路由本地检查仅探测 Claude CLI。
+
 ## 0.3.11 — 2026-11-24
 
 - AIAnti 0.3.11（构建号 18）适配 AGY 全渠道评审与实施设置（原生 Codex、Token Plan 及千问/Kimi/DeepSeek 官方直连），重新开放 AGY「测试评审模型」（支持原生 CLI 默认与官方服务），切离并切回原生 Codex 时保留与恢复思考深度；同步统一 Codex 厂商直连服务菜单。

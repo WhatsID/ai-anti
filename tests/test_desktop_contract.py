@@ -199,7 +199,8 @@ class DesktopContract(unittest.TestCase):
         self.assertRegex(review_body, r'if model\.showsReviewAddress \{\s*field\("评审服务地址（Responses）"\)')
         self.assertIn('TextField("评审服务地址（Responses）", text: $model.draft.responsesBaseURL, axis: .vertical)', review_body)
         for body in (review_body, implementation_body):
-            self.assertLess(body.index('Text(ReviewService.title("qoder")).tag("qoder")'), body.rindex('Text("API 直连").tag("api_direct")'))
+            self.assertLess(body.index('Text(ReviewService.title("qoder")).tag("qoder")'),
+                            body.index('Text(ReviewService.title(ReviewService.directGroup)).tag(ReviewService.directGroup)'))
         self.assertIn('Text(verbatim: baseURL + "/responses")', review_body)
         executor_field = review_body.split('field("评审执行器")', 1)[1].split('field("评审模型ID")', 1)[0]
         self.assertIn('selection: .constant(model.draft.channel)', executor_field)
@@ -213,9 +214,9 @@ class DesktopContract(unittest.TestCase):
             self.assertNotIn(item, review_body)
         self.assertGreater(view.index('Button("检查配置"'), view.index(implementation))
         summary = view.split('enum SettingsSummary {', 1)[1].split('private struct ServiceSettingsGroup', 1)[0]
-        self.assertIn('ReviewService.title(draft.service)', summary)
+        self.assertIn('ReviewService.title(draft.reviewFamily)', summary)
         self.assertIn('draft.tokenPlanImplementationModel', summary)
-        self.assertIn('Claude Code 实施代理', summary)
+        self.assertIn('draft.claudeImplementationDescription(separator: " / ")', summary)
         self.assertIn('CLI 默认', summary)
         self.assertIn('未指定', summary)
         self.assertIn('solo 已停用', summary)
@@ -526,12 +527,11 @@ for event in [
         model = (ROOT/'apps/macos/Sources/AIReviewBar/ModelCatalog.swift').read_text()
         self.assertIn('static let implementationGLM = "glm-5.3"', model)
         view = (ROOT/'apps/macos/Sources/AIReviewBar/SettingsView.swift').read_text()
-        self.assertIn('.disabled(!model.draft.implementationEnabled)', view)
-        self.assertEqual(view.count('Text("API 直连").tag("api_direct")'), 3)
-        self.assertIn('vendorPicker(reviewService, custom: true)', view)
-        self.assertIn('vendorPicker($model.draft.implementationService, custom: false)', view)
-        self.assertIn('return $model.draft.claudeImplementationProvider', view)
-        self.assertIn('return serviceGroup($model.draft.implementationService, preferred: model.draft.directImplementation?.service)', view)
+        self.assertIn('.disabled(!model.draft.implementationEnabled ||', view)
+        self.assertIn('vendorPicker(model.reviewService)', view)
+        self.assertIn('vendorPicker(implementationVendor)', view)
+        self.assertIn('$model.draft.selectedImplementationService', view)
+        self.assertIn('ReviewService.serviceGroup(implementationVendor, preferred: preferred)', view)
         self.assertIn('$model.draft.implementationKeyInput', view)
         self.assertIn('backend/implementation_models.py', (ROOT/'apps/macos/build-app.sh').read_text())
         import implementation_models
@@ -728,7 +728,7 @@ for event in [
 
     def test_claude_official_implementation_matches_cli_validation(self):
         from ai_anti_config import ConfigError, claude_implementation as cli_parse
-        from config_store import StoreError, claude_implementation as app_parse
+        from config_store import StoreError, claude_implementation as app_parse, claude_official_implementation
 
         for service, models in (
             ('token_plan', ('glm-5.3', 'qwen4-max', 'qwen3.8-max', 'deepseek-v4-pro', 'deepseek-v4.1-flash')),
@@ -742,6 +742,7 @@ for event in [
                     config = {'claude_relay': {'implementation': selected}}
                     self.assertEqual(cli_parse(config), selected)
                     self.assertEqual(app_parse(config), ('official_api', ''))
+                    self.assertEqual(claude_official_implementation(config), dict(service=service, model=model))
         for route in (
             dict(provider='official_api', service='qwen', model='kimi-k3'),
             dict(provider='official_api', service='kimi', model='kimi-k3', effort='high'),
@@ -772,11 +773,12 @@ for event in [
         review = view.split('ServiceSettingsGroup("评审服务"', 1)[1].split('ServiceSettingsGroup("实施服务"', 1)[0]
         implementation = view.split('ServiceSettingsGroup("实施服务"', 1)[1]
         self.assertIn('if model.draft.host == "claude" || model.draft.host == "agy"', review)
-        self.assertIn('vendorPicker(reviewService, custom: false)', review)
-        self.assertIn('model.draft.host == "agy" ? model.draft.agyOfficialReview : model.draft.officialReview', view)
+        self.assertIn('vendorPicker(model.reviewService)', review)
+        self.assertIn('case "agy": preferred = model.draft.agyOfficialImplementation?.service', view)
         self.assertIn('custom: $customAgyReview', review)
         self.assertIn('.disabled(isSolo || !model.draft.agyRelayError.isEmpty)', review)
-        self.assertIn('vendorPicker($model.draft.agyImplementationService, custom: false)', implementation)
+        self.assertIn('$model.draft.selectedImplementationService', view)
+        self.assertIn('vendorPicker(implementationVendor)', implementation)
         self.assertIn('$model.draft.agyImplementationSelectedModel', implementation)
         self.assertIn('model.draft.agyImplementationSelectedModel == "deepseek-v4-pro"', implementation)
         self.assertIn('正式实施复测中未通过协议校验', implementation)
@@ -790,6 +792,36 @@ for event in [
         self.assertIn('"$source_dir/backend/relay_routes.py"', build)
         self.assertIn('<key>CFBundleVersion</key><string>18</string>', build)
         self.assertIn('<key>CFBundleShortVersionString</key><string>0.3.11</string>', build)
+
+    def test_claude_settings_view_binds_official_services_and_missing_states(self):
+        sources = ROOT / 'apps/macos/Sources/AIReviewBar'
+        view = (sources / 'SettingsView.swift').read_text()
+        model = (sources / 'AppModel.swift').read_text()
+        app = (sources / 'App.swift').read_text()
+        review, implementation = view.split('ServiceSettingsGroup("评审服务"', 1)[1].split(
+            'ServiceSettingsGroup("实施服务"', 1)
+        self.assertIn('Picker("评审服务", selection: model.reviewServiceSelection)', review)
+        self.assertIn('ReviewService.serviceGroup(reviewService, preferred: draft.hostOfficialReview?.service)', model)
+        self.assertIn('case "claude": return claudeOfficialReview', model)
+        for choice in ('legacyQwenTokenPlan', 'officialChannel'):
+            self.assertIn(f'Text(ReviewService.title(ReviewService.{choice})).tag(ReviewService.{choice})', review)
+        self.assertIn('Text(ReviewService.title("custom_api")).tag("custom_api")', review)
+        vendors = view.split('private func vendorPicker', 1)[1].split('private func vendorAuthentication', 1)[0]
+        self.assertIn('ForEach(ReviewService.vendors', vendors)
+        self.assertIn('ReviewService.vendorTitle(id)', vendors)
+        self.assertNotIn('custom_api', vendors)
+        self.assertIn('|| model.draft.missingOfficialReview)', review)
+        self.assertIn('2026-11-27 验收中遇到协议阻塞，可改用 kimi-k3', review)
+        self.assertIn('$model.draft.selectedImplementationService', view)
+        self.assertIn('case "claude": return claudeImplementationService', model)
+        self.assertIn('case "claude": claudeImplementationService = newValue', model)
+        self.assertIn('$model.draft.claudeImplementationSelectedModel', implementation)
+        self.assertIn('let service = selectedImplementationService', implementation)
+        self.assertIn('vendorAuthentication(service)', implementation)
+        self.assertIn('let credential = model.vendorCredential(for: service)', view)
+        self.assertIn('model.draft.claudeImplementationSelectedModel == "deepseek-v4-pro"', implementation)
+        self.assertIn('if saved.missingOfficialReview', app)
+        self.assertIn('saved.claudeImplementationDescription(separator: " · ")', app)
 
     def test_agy_official_review_discloses_metadata_and_records_followups(self):
         for skill in ('agy-relay', 'codex-review'):

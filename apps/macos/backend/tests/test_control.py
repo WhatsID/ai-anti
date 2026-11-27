@@ -493,7 +493,9 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(snapshot['values']['official_review'], codex_review)
         self.assertEqual(snapshot['values']['claude_implementation_provider'], 'official_api')
         self.assertEqual(snapshot['values']['claude_implementation_model'], '')
-        omitted = {*agy_relay.CHANGE_KEYS, 'claude_official_review', 'dual_plan_enabled', 'agy_dual_plan_enabled'}
+        self.assertEqual(snapshot['values']['claude_official_implementation'], dict(service='token_plan', model='qwen4-max'))
+        omitted = {*agy_relay.CHANGE_KEYS, 'claude_official_review', 'claude_official_implementation',
+                   'dual_plan_enabled', 'agy_dual_plan_enabled'}
         swift = {key: value for key, value in snapshot['values'].items() if key not in omitted}
         swift.update(mode='force', host_updates={})
         saved = self.store.save(swift, snapshot['fingerprints'], secret_actions={})
@@ -510,15 +512,77 @@ class StoreTests(unittest.TestCase):
 
     def test_claude_official_read_allows_missing_review_and_save_rejects_switching_into_official(self):
         for relay in ({}, {'official_review': None}):
-            self.write('ai', {'review': {'channels': ['official_api']}, 'claude_relay': relay})
+            self.write('ai', {'review': {'channels': ['official_api']}, 'claude_relay': relay,
+                              'plugins': {'qwen': {'model': 'legacy-model'}}})
             self.assertIsNone(self.snapshot()['values']['claude_official_review'])
+            self.save(mode='auto')
+            self.assertEqual(json.loads(self.store.raw('ai'))['plugins']['qwen']['model'], 'legacy-model')
         self.write('ai', {'claude_relay': {'implementation': {'provider': 'codex', 'model': 'gpt-6.2-sol'}}})
-        before = self.store.raw('ai')
-        with self.assertRaisesRegex(StoreError, 'official_api'):
-            self.save(claude_implementation_provider='official_api')
-        with self.assertRaises(StoreError):
-            self.save(channel='official_api', host_updates={'claude': {'channel': 'official_api'}})
-        self.assertEqual(self.store.raw('ai'), before)
+        before = self.snapshot()['fingerprints']
+        for changes, message in (
+            (dict(channel='official_api'), 'Claude 官方评审服务未配置'),
+            (dict(host='codex', channel='qwen', responses_base_url='https://fixture.invalid/v1',
+                  qwen_model='fixture', host_updates={'claude': {'channel': 'official_api'}}), 'Claude 官方评审服务未配置'),
+            (dict(claude_implementation_provider='official_api'), 'Claude 官方实施服务未配置'),
+        ):
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(StoreError, message):
+                    self.save(**changes)
+                self.assertEqual(self.snapshot()['fingerprints'], before)
+
+    def test_claude_official_review_round_trip_keeps_fallbacks_and_codex_selection(self):
+        channels = ['codex', 'qwen', 'same-family']
+        codex = dict(service='deepseek', model='deepseek-v4-pro')
+        review = dict(service='kimi', model='kimi-k3')
+        self.write('ai', {'review': {'channels': channels}, 'codex_relay': {'official_review': codex},
+                          'plugins': {'qwen': {'model': 'legacy-model', 'responses_base_url': 'https://fixture.invalid/v1'}}})
+        saved = self.save(channel='official_api', claude_official_review=review)
+        config = json.loads(self.store.raw('ai'))
+        self.assertEqual(config['review']['channels'], ['official_api', *channels])
+        self.assertEqual(config['claude_relay']['official_review'], review)
+        self.assertEqual(config['codex_relay']['official_review'], codex)
+        self.assertEqual(config['plugins']['qwen']['model'], 'legacy-model')
+        self.assertEqual(saved['values']['claude_official_review'], review)
+        with self.assertRaisesRegex(StoreError, 'Claude 官方评审服务未配置'):
+            self.save(claude_official_review=None)
+        self.assertEqual(self.snapshot()['fingerprints'], saved['fingerprints'])
+        self.save(channel='codex')
+        self.assertEqual(json.loads(self.store.raw('ai'))['review']['channels'],
+                         ['codex', 'official_api', 'qwen', 'same-family'])
+
+    def test_claude_official_rejects_mismatched_selections_without_writes(self):
+        self.write('secrets', {'kimi': {'value': 'fixture'}})
+        before = self.snapshot()['fingerprints']
+        bad = dict(service='kimi', model='qwen4-max')
+        for key, field in (('claude_official_review', 'official_review'),
+                           ('claude_official_implementation', 'implementation')):
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(StoreError, r'claude_relay\.' + field):
+                    self.save(**{key: bad})
+                self.assertEqual(self.snapshot()['fingerprints'], before)
+
+    def test_claude_official_token_plan_destination_checked_on_save_and_restore(self):
+        token = dict(service='token_plan', model='qwen4-max')
+        for role in ('review', 'fallback_review', 'implementation'):
+            with self.subTest(role=role):
+                profiles = {name: model_services.blank(name) for name in model_services.IDS}
+                profiles['token_plan']['responses_base_url'] = 'http://fixture.invalid/v1'
+                channels = {'review': ['official_api'], 'fallback_review': ['codex', 'official_api'],
+                            'implementation': ['codex']}[role]
+                relay = ({'implementation': dict(token, provider='official_api')} if role == 'implementation'
+                         else {'official_review': token})
+                self.write('ai', {'review': {'channels': channels}, 'claude_relay': relay,
+                                  'model_services': dict(version=1, active_api='custom_api', profiles=profiles),
+                                  'plugins': {'qwen': profiles['custom_api']}})
+                before = self.snapshot()['fingerprints']
+                with self.assertRaisesRegex(StoreError, '官方 HTTPS'):
+                    self.save(mode='auto')
+                self.assertEqual(self.snapshot()['fingerprints'], before)
+                profiles['token_plan']['responses_base_url'] = model_services.DEFAULTS['responses_base_url']
+                saved = self.save(model_services=dict(version=1, active_api='custom_api', profiles=profiles))
+                with self.assertRaisesRegex(StoreError, '官方 HTTPS'):
+                    self.store.restore(saved['fingerprints'])
+                self.assertEqual(self.snapshot()['fingerprints'], saved['fingerprints'])
 
     def test_claude_official_rejects_damaged_read_and_restore(self):
         original = self.save(mode='force')

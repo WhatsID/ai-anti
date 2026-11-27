@@ -19,6 +19,7 @@ from ai_anti_config import ConfigError
 from config_store import Store, StoreError, atomic, encode
 from implementation_config import resolve as resolve_implementation
 from review_channels import child_environment, resolve as resolve_review
+import model_services
 
 
 class OfficialRoutes(unittest.TestCase):
@@ -59,6 +60,44 @@ class OfficialRoutes(unittest.TestCase):
     def save(self, actions=None, **edits):
         original = self.store.read()
         return self.store.save(dict(original['values'], **edits), original['fingerprints'], secret_actions=actions)
+
+    def test_claude_saved_routes_resolve_in_formal_review_and_implementation(self):
+        config = self.read_config()
+        config['desktop']['primary_host'] = 'claude'
+        config['codex_relay'].update(official_review=dict(service='deepseek', model='deepseek-v4-pro'),
+                                    direct_implementation=dict(service='deepseek', model='deepseek-flash'),
+                                    implementation_provider='custom_api')
+        config['review']['channels'] = ['codex', 'qwen', 'same-family']
+        atomic(self.store.paths['ai'], encode(config))
+        for review, implementation, expect_review_url, expect_impl_url in (
+            (dict(service='kimi', model='kimi-k3'), dict(service='kimi', model='kimi-k3.1-pro'),
+             'https://api.moonshot.cn/v1', 'https://api.moonshot.cn/v1/chat/completions'),
+            (dict(service='token_plan', model='qwen4-max'), dict(service='token_plan', model='deepseek-v4-pro'),
+             model_services.DEFAULTS['responses_base_url'], model_services.DEFAULTS['responses_base_url']),
+        ):
+            with self.subTest(service=review['service']):
+                saved = self.save(
+                    channel='official_api', claude_official_review=review,
+                    claude_implementation_provider='official_api', claude_official_implementation=implementation,
+                    actions={review['service']: {'action': 'replace', 'value': 'claude-fixture'}},
+                )
+                self.assertEqual(saved['values']['claude_official_review'], review)
+                self.assertEqual(saved['values']['claude_official_implementation'], implementation)
+                stored = self.read_config()
+                self.assertEqual(stored['review']['channels'], ['official_api', 'codex', 'qwen', 'same-family'])
+                self.assertEqual(stored['claude_relay']['implementation'], dict(implementation, provider='official_api'))
+                self.assertEqual(stored['codex_relay']['official_review'], config['codex_relay']['official_review'])
+                self.assertEqual(stored['codex_relay']['direct_implementation'], config['codex_relay']['direct_implementation'])
+                self.assertEqual(json.loads(self.store.raw('secrets'))['deepseek'],
+                                 {'value': 'old-deepseek-fixture', 'metadata': 'keep'})
+                formal_review = resolve_review(stored, 'official_api', None, self.home, {}, relay='claude')
+                self.assertEqual((formal_review['relay'], formal_review['service'], formal_review['requested_model'],
+                                  formal_review['base_url']), ('claude', review['service'], review['model'], expect_review_url))
+                self.assertEqual(child_environment(formal_review)['AI_ANTI_QWEN_TOKEN'], 'claude-fixture')
+                formal_impl = resolve_implementation(stored, self.home, relay='claude')
+                self.assertEqual((formal_impl['relay'], formal_impl['service'], formal_impl['requested_model']),
+                                 ('claude', implementation['service'], implementation['model']))
+                self.assertEqual(formal_impl.get('endpoint', formal_impl.get('base_url')), expect_impl_url)
 
     def test_routes_and_credentials_are_independent_through_save_restore(self):
         review = {'service': 'kimi', 'model': 'kimi-k3'}

@@ -35,6 +35,9 @@ enum SettingsSummary {
         if draft.host == "agy" {
             return "评审服务：" + draft.agyReviewDescription(separator: " / ") + (draft.mode == "solo" ? "（solo 已停用）" : "")
         }
+        if draft.missingOfficialReview {
+            return "评审服务：" + ReviewService.title(draft.reviewFamily) + (draft.mode == "solo" ? "（solo 已停用）" : "")
+        }
         let model: String
         switch draft.channel {
         case "qoder": model = "Kimi-K3.1-Pro"
@@ -42,18 +45,15 @@ enum SettingsSummary {
         default: model = draft.reviewModel.isEmpty ? "未指定" : draft.reviewModel
         }
         let protocolDetail = draft.channel == "qwen" || draft.activeOfficialReview != nil ? " · Responses" : ""
-        return "评审服务：" + ReviewService.title(draft.service) + protocolDetail + " / " + model + (draft.mode == "solo" ? "（solo 已停用）" : "")
+        return "评审服务：" + ReviewService.title(draft.reviewFamily) + protocolDetail + " / " + model + (draft.mode == "solo" ? "（solo 已停用）" : "")
     }
     static func implementation(_ draft: Draft) -> String {
         let detail: String
         if draft.host == "agy" {
             detail = draft.agyImplementationDescription(separator: " / ")
-        } else if draft.host == "claude" && draft.claudeImplementationProvider == "codex" {
-            detail = "Codex / " + (draft.claudeImplementationModel.isEmpty ? "未指定" : draft.claudeImplementationModel)
-        }
-        else if draft.host == "claude" { detail = "Claude Code 实施代理" }
+        } else if draft.host == "claude" { detail = draft.claudeImplementationDescription(separator: " / ") }
         else if draft.implementationProvider == "qoder" { detail = "Qoder 订阅 / GLM-5.3" }
-        else if draft.implementationProvider == "token_plan" { detail = "千问 Token Plan / " + draft.tokenPlanImplementationModel }
+        else if draft.implementationProvider == "token_plan" { detail = ReviewService.title("token_plan") + " / " + draft.tokenPlanImplementationModel }
         else if draft.implementationProvider == "custom_api" { detail = ReviewService.title(draft.implementationService) + " / " + draft.implementationModel }
         else { detail = "Codex / " + (draft.secondaryModel.isEmpty ? "未指定" : draft.secondaryModel) }
         return "实施服务：" + detail + (draft.mode == "solo" ? "（solo 已停用）" : "")
@@ -151,78 +151,49 @@ struct SettingsView: View {
     }
     private var reviewModelID: String {
         if model.draft.host == "agy" { return model.draft.agyReviewSelectedModel }
+        if model.draft.missingOfficialReview { return "未配置" }
         return model.draft.channel == "qoder" ? "kmodel_latest" : model.draft.channel == "codex" ? (model.draft.reviewerModel.isEmpty ? "CLI 默认" : model.draft.reviewerModel) : model.draft.reviewModel
     }
-    private var reviewService: Binding<String> {
-        Binding(get: { model.reviewFamily }, set: { model.switchReviewFamily($0) })
-    }
-
-    private var preferredReviewVendor: String? {
-        let official = model.draft.host == "agy" ? model.draft.agyOfficialReview : model.draft.officialReview
-        if let id = official?.service, ReviewService.vendors.contains(id) { return id }
-        guard model.saved.host == model.draft.host else { return nil }
-        let saved = model.savedReviewFamily
-        return ReviewService.vendors.contains(saved) || saved == "custom_api" ? saved : nil
+    private var implementationVendor: Binding<String> {
+        $model.draft.selectedImplementationService
     }
 
     private var implementationService: Binding<String> {
+        let preferred: String?
         switch model.draft.host {
-        case "agy":
-            return serviceGroup($model.draft.agyImplementationService, preferred: model.draft.agyOfficialImplementation?.service)
-        case "claude":
-            return $model.draft.claudeImplementationProvider
-        default:
-            return serviceGroup($model.draft.implementationService, preferred: model.draft.directImplementation?.service)
+        case "agy": preferred = model.draft.agyOfficialImplementation?.service
+        case "claude": preferred = model.draft.claudeOfficialImplementation?.service
+        default: preferred = model.draft.directImplementation?.service
         }
+        return ReviewService.serviceGroup(implementationVendor, preferred: preferred)
     }
 
-    private var selectedImplementationService: String {
-        model.draft.host == "agy" ? model.draft.agyImplementationService : model.draft.implementationService
-    }
+    private var selectedImplementationService: String { model.draft.selectedImplementationService }
 
-    private func serviceGroup(_ service: Binding<String>, preferred: String?) -> Binding<String> {
-        let direct = "api_direct"
-        return Binding(get: {
-            let selected = service.wrappedValue
-            return ReviewService.vendors.contains(selected) || selected == "custom_api" ? direct : selected
-        }, set: { group in
-            if group != direct {
-                service.wrappedValue = group
-            } else if !ReviewService.vendors.contains(service.wrappedValue) && service.wrappedValue != "custom_api" {
-                service.wrappedValue = preferred.flatMap {
-                    ReviewService.vendors.contains($0) || $0 == "custom_api" ? $0 : nil
-                } ?? "qwen"
-            }
-        })
-    }
-
-    private func vendorPicker(_ selection: Binding<String>, custom: Bool) -> some View {
+    private func vendorPicker(_ selection: Binding<String>) -> some View {
         field("服务提供方") {
             Picker("服务提供方", selection: selection) {
                 ForEach(ReviewService.vendors, id: \.self) { id in
-                    Text(ReviewService.title(id)).tag(id)
+                    Text(ReviewService.vendorTitle(id)).tag(id)
                 }
-                if custom { Text("自定义服务").tag("custom_api") }
             }
         }
     }
 
     @ViewBuilder private func vendorAuthentication(_ service: String) -> some View {
-        let credential = model.draft.vendorCredentials[service] ?? VendorCredential()
+        let credential = model.vendorCredential(for: service)
         field("厂商 API 密钥") {
-            Picker("厂商 API 密钥", selection: Binding(get: { model.draft.vendorCredentials[service]?.action ?? "retain" }, set: { action in
-                model.draft.vendorCredentials[service] = VendorCredential(action: action)
+            Picker("厂商 API 密钥", selection: Binding(get: { credential.wrappedValue.action }, set: { action in
+                credential.wrappedValue = VendorCredential(action: action)
             })) {
                 Text("保留已存密钥").tag("retain")
                 Text("更换密钥").tag("replace")
                 Text("清除密钥").tag("clear")
             }.labelsHidden().disabled(isSolo)
         }
-        if credential.action == "replace" {
+        if credential.wrappedValue.action == "replace" {
             field("新密钥") {
-                SecureField("新密钥", text: Binding(get: { model.draft.vendorCredentials[service]?.secret ?? "" }, set: {
-                    model.draft.vendorCredentials[service] = VendorCredential(action: "replace", secret: $0)
-                })).disabled(isSolo)
+                SecureField("新密钥", text: credential.secret).disabled(isSolo)
             }
         }
     }
@@ -329,24 +300,27 @@ struct SettingsView: View {
                             .padding(.leading, SettingsColumns.labelWidth + SettingsColumns.spacing)
                     }
                     ServiceSettingsGroup("评审服务", summary: SettingsSummary.review(model.draft), isExpanded: $reviewExpanded) {
-                        Picker("评审服务", selection: model.draft.host == "claude" ? reviewService : serviceGroup(reviewService, preferred: preferredReviewVendor)) {
+                        Picker("评审服务", selection: model.reviewServiceSelection) {
                             if model.draft.host == "claude" || model.draft.host == "agy" { Text("Codex").tag("codex") }
-                            Text("千问 Token Plan").tag("token_plan")
-                            if model.draft.host == "claude" { Text("自定义 API").tag("custom_api") }
+                            Text(ReviewService.title("token_plan")).tag("token_plan")
                             if model.draft.host == "codex" {
                                 Text(ReviewService.title("qoder")).tag("qoder")
                             }
-                            if model.draft.host != "claude" { Text("API 直连").tag("api_direct") }
+                            Text(ReviewService.title(ReviewService.directGroup)).tag(ReviewService.directGroup)
+                            if model.draft.host != "agy" { Text(ReviewService.title("custom_api")).tag("custom_api") }
+                            if model.reviewFamily == ReviewService.legacyQwenTokenPlan {
+                                Text(ReviewService.title(ReviewService.legacyQwenTokenPlan)).tag(ReviewService.legacyQwenTokenPlan)
+                            }
+                            if model.draft.missingOfficialReview {
+                                Text(ReviewService.title(ReviewService.officialChannel)).tag(ReviewService.officialChannel)
+                            }
                             if model.draft.channel == "qoder" && model.draft.host == "claude" { Text("已有 Qoder 配置（Claude 主模型暂不支持）").tag("qoder") }
                             if model.draft.channel == "codex" && model.draft.host == "codex" { Text("已有 Codex 配置（此主模型暂不支持）").tag("codex") }
                             if !["codex", "qwen", "qoder", ReviewService.officialChannel].contains(model.draft.channel) { Text("已有配置：\(model.draft.channel)").tag(model.draft.channel) }
                         }.disabled(isSolo || (model.draft.host == "agy" && !model.draft.agyRelayError.isEmpty))
                     } content: {
-                        if model.draft.host == "codex" && (ReviewService.vendors.contains(model.reviewFamily) || model.reviewFamily == "custom_api") {
-                            vendorPicker(reviewService, custom: true).disabled(isSolo)
-                        }
-                        if model.draft.host == "agy" && ReviewService.vendors.contains(model.reviewFamily) {
-                            vendorPicker(reviewService, custom: false).disabled(isSolo)
+                        if ReviewService.vendors.contains(model.reviewFamily) {
+                            vendorPicker(model.reviewService).disabled(isSolo)
                         }
                         if model.draft.host == "agy" && model.draft.agyReviewProvider == "codex" {
                             codexModelPicker("评审模型", selection: $model.draft.agyReviewModel,
@@ -361,7 +335,8 @@ struct SettingsView: View {
                                 TextField("评审模型 ID", text: $model.draft.qwenModel).disabled(isSolo)
                             }
                         } else {
-                            modelPicker("评审模型", selection: model.draft.channel == "qoder" ? .constant("kmodel_latest") : $model.draft.reviewModel, options: model.reviewerOptions).disabled(isSolo || model.draft.channel == "qoder")
+                            modelPicker("评审模型", selection: model.draft.channel == "qoder" ? .constant("kmodel_latest") : $model.draft.reviewModel, options: model.reviewerOptions)
+                                .disabled(isSolo || model.draft.channel == "qoder" || model.draft.missingOfficialReview)
                         }
                         if let official = model.draft.activeOfficialReview {
                             field("评审服务地址（Responses）") {
@@ -376,8 +351,12 @@ struct SettingsView: View {
                                 vendorAuthentication(official.service)
                                 note("同一厂商的官方评审与实施共用此密钥。")
                             }
-                            if official.service == "kimi" && official.model == "kimi-k3" {
-                                note("Kimi K3 的 Responses 合成方案评审首次失败，复测通过。")
+                            if official.service == "kimi" {
+                                if official.model == "kimi-k3.1-pro" {
+                                    note("kimi-k3.1-pro 的官方评审在 2026-11-27 验收中遇到协议阻塞，可改用 kimi-k3。")
+                                } else if official.model == "kimi-k3" {
+                                    note("Kimi K3 的 Responses 合成方案评审首次失败，复测通过。")
+                                }
                             }
                         } else if model.showsReviewAddress {
                             field("评审服务地址（Responses）") {
@@ -387,7 +366,7 @@ struct SettingsView: View {
                             }
                         }
                         if model.reviewUsesQwen && !model.showsReviewAddress && model.draft.responsesBaseURL.isEmpty {
-                            note("回退列表含 Qwen，保存需要 Responses 地址；请先切换到 API 评审服务填写，再切回 Codex。")
+                            note("回退列表含 Qwen，保存需要 Responses 地址。可切换到对应评审服务填写，再切回首选。")
                         }
                         if model.draft.channel == "qwen" || model.draft.activeOfficialReview?.service == "token_plan" {
                             let tokenPlan = model.draft.service == "token_plan"
@@ -434,24 +413,22 @@ struct SettingsView: View {
                         Picker("实施服务", selection: implementationService) {
                             if model.draft.host == "agy" {
                                 Text("Codex（指定模型）").tag("codex")
-                                Text("千问 Token Plan").tag("token_plan")
-                                Text("API 直连").tag("api_direct")
                             } else if model.draft.host == "claude" {
                                 Text("Claude Code 实施代理").tag("claude-agent")
                                 Text("Codex（指定模型）").tag("codex")
                             } else {
                                 Text("Codex 原生代理").tag("codex")
-                                Text("千问 Token Plan").tag("token_plan")
-                                Text(ReviewService.title("qoder")).tag("qoder")
-                                Text("API 直连").tag("api_direct")
+                            }
+                            Text(ReviewService.title("token_plan")).tag("token_plan")
+                            if model.draft.host == "codex" { Text(ReviewService.title("qoder")).tag("qoder") }
+                            Text(ReviewService.title(ReviewService.directGroup)).tag(ReviewService.directGroup)
+                            if selectedImplementationService == ReviewService.officialChannel {
+                                Text(ReviewService.title(ReviewService.officialChannel)).tag(ReviewService.officialChannel)
                             }
                         }.disabled(!model.draft.implementationEnabled || (model.draft.host == "agy" && !model.draft.agyRelayError.isEmpty))
                     } content: {
-                        if model.draft.host == "codex" && model.draft.implementationProvider == "custom_api" {
-                            vendorPicker($model.draft.implementationService, custom: false).disabled(!model.draft.implementationEnabled)
-                        }
-                        if model.draft.host == "agy" && ReviewService.vendors.contains(selectedImplementationService) {
-                            vendorPicker($model.draft.agyImplementationService, custom: false).disabled(!model.draft.implementationModelEnabled)
+                        if ReviewService.vendors.contains(selectedImplementationService) {
+                            vendorPicker(implementationVendor).disabled(!model.draft.implementationModelEnabled)
                         }
                         if model.draft.host == "agy" && model.draft.agyImplementationProvider == "codex" {
                             codexModelPicker("实施模型 ID", selection: $model.draft.agyImplementationModel,
@@ -466,6 +443,12 @@ struct SettingsView: View {
                             codexModelPicker("实施模型 ID", selection: $model.draft.claudeImplementationModel,
                                              options: model.secondaryOptions, custom: $customClaudeImplementation)
                                 .disabled(!model.draft.implementationModelEnabled)
+                        } else if model.draft.host == "claude" && model.draft.claudeOfficialImplementation != nil
+                                    && model.draft.claudeImplementationProvider == ReviewService.officialChannel {
+                            modelPicker("实施模型 ID", selection: $model.draft.claudeImplementationSelectedModel, options: model.secondaryOptions)
+                                .disabled(!model.draft.implementationModelEnabled)
+                        } else if model.draft.host == "claude" && model.draft.claudeImplementationProvider == ReviewService.officialChannel {
+                            field("实施模型 ID") { Text("未配置") }
                         } else if model.draft.host == "codex" && model.draft.implementationProvider == "codex" {
                             codexModelPicker("实施模型 ID", selection: $model.draft.secondaryModel,
                                              options: model.secondaryOptions, custom: $customCodexImplementation)
@@ -476,7 +459,7 @@ struct SettingsView: View {
                                         options: model.draft.host == "claude" ? [ModelOption(id: "claude-agent", label: "由 Claude Code 实施代理配置")] : model.secondaryOptions)
                                 .disabled(!model.draft.implementationModelEnabled)
                         }
-                        if model.draft.host != "claude" && selectedImplementationService == "token_plan" {
+                        if selectedImplementationService == "token_plan" {
                             field("实施服务地址") {
                                 Text(ReviewService.officialURLs["token_plan"] ?? "").textSelection(.enabled)
                             }
@@ -485,15 +468,16 @@ struct SettingsView: View {
                             }
                             field("备用账号API密钥") { SecureField("备用账号API密钥", text: $model.draft.backupKeyInput).disabled(isSolo) }
                             Toggle("主账号额度用尽时自动切换", isOn: $model.draft.autoFailover).disabled(isSolo)
-                            note("与 Token Plan 评审共享双槽。每次新任务主账号优先；明确额度耗尽后当次任务持续使用备用，不显示实时余额。")
+                            note("与" + ReviewService.title("token_plan") + "评审共享双槽。每次新任务主账号优先；明确额度耗尽后当次任务持续使用备用，不显示实时余额。")
                             note("仅确认请求模型。评审检测不验证实施，业务材料外发需当次授权。")
-                            if model.draft.host == "agy" && model.draft.agyImplementationSelectedModel == "deepseek-v4-pro" {
-                                note("Token Plan 的 DeepSeek-V4-Pro 在 Codex CLI 正式实施复测中未通过协议校验。实施失败时需保留工作树和日志。")
+                            if (model.draft.host == "agy" && model.draft.agyImplementationSelectedModel == "deepseek-v4-pro")
+                                || (model.draft.host == "claude" && model.draft.claudeImplementationSelectedModel == "deepseek-v4-pro") {
+                                note(ReviewService.title("token_plan") + "的 DeepSeek-V4-Pro 在 Codex CLI 正式实施复测中未通过协议校验。实施失败时需保留工作树和日志。")
                             } else if model.draft.host == "codex" && model.draft.tokenPlanImplementationModel == "deepseek-v4-pro" {
                                 note("订阅 DeepSeek-V4-Pro 的正式实施复测未通过。此处保留已有配置。")
                             }
                         }
-                        if model.draft.host != "claude" && ReviewService.vendors.contains(selectedImplementationService) {
+                        if ReviewService.vendors.contains(selectedImplementationService) {
                             let service = selectedImplementationService
                             field("实施服务地址") {
                                 Text((ReviewService.officialURLs[service] ?? "") + "/chat/completions").textSelection(.enabled)

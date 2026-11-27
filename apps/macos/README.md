@@ -1,7 +1,7 @@
 # AIAnti 菜单栏应用
 
 应用通过本机菜单栏与设置窗口管理配置和检测。业务评审从 Claude Code、Codex 或 AGY 发起。
-可配置 Claude→Codex、Claude→API、Codex→API/Qoder、AGY→Codex/官方 API；既有 Codex→Claude 配置仍可读取。
+Claude、Codex 和 AGY 均可配置订阅或官方 API。Claude 和 AGY 也可选 Codex 评审，Claude 和 Codex 另支持自定义 API 评审，Qoder 供 Codex 主模型使用。既有 Codex→Claude 配置仍可读取。
 配置范围不等于全链验证：DeepSeek 完整流程和 Claude 普通登录完整链路仍待补验。
 路径级版本与证据见 [兼容性说明](../../docs/COMPATIBILITY.md)，数据外发、证据保留、凭证和恢复备份见
 [安全说明](../../SECURITY.md)。
@@ -59,7 +59,9 @@ Qwen 使用现有正式 `review.py diff --channel qwen` 全部门禁；Codex 需
 
 安装取得官方当前版本，具体工作流的实测版本见兼容性说明。版本显示仅确认 CLI 可执行并返回可识别版本号。
 
-Codex 主模型的评审和实施先选服务类型。选择「API 直连」后，再选厂商和模型。评审另提供「API 直连 → 自定义服务」，可手填地址与型号。Codex 主模型可用 Token Plan（`qwen4-max`、`qwen3.8-max`、`deepseek-v4-pro`、`glm-5.3`）、千问按量直连（`qwen4-max`）、Kimi 官方直连（`kimi-k3.1-pro`、`kimi-k3`）和 DeepSeek 官方直连（`deepseek-v4-pro`）。这些选择使用 Codex CLI 的 Responses，地址只读。已有 Token Plan 配置保留，Codex 下选择新的订阅评审模型会独立保存。Qoder 仍固定 Kimi-K3.1-Pro（`kmodel_latest`），自定义 API 仍可手填地址和模型。Claude 主模型可选原有 API 或 Codex 评审，AGY 可选 Codex 或同一官方评审目录。已有其他路由及目录外配置保留显示。各宿主实测范围见 [模型路由验证](../../docs/MODEL_ROUTE_VALIDATION.zh-CN.md)。
+三种主模型的评审共用同一目录。「订阅（千问 Token Plan）」提供 `qwen4-max`、`qwen3.8-max`、`deepseek-v4-pro`、`glm-5.3`。「官方 API」下先选厂商，再选模型：千问按量（`qwen4-max`）、Kimi（`kimi-k3.1-pro`、`kimi-k3`）或 DeepSeek（`deepseek-v4-pro`）。这些路由的评审使用 Codex CLI Responses，地址只读。`kimi-k3.1-pro` 官方评审在 2026-11-27 验收中遇到协议阻塞，可改用 `kimi-k3`。
+
+Claude 和 Codex 评审的顶层「自定义 API」走共享的旧 `qwen` 通道，可手填地址和模型。Codex 主模型的 Qoder 仍固定 Kimi-K3.1-Pro（`kmodel_latest`）。已有其他路由及目录外配置保留显示。各宿主实测范围见 [模型路由验证](../../docs/MODEL_ROUTE_VALIDATION.zh-CN.md)。
 
 API 服务显示服务地址和“认证 / API 密钥”，CLI 服务使用现有 CLI 登录，仅 Qoder 显示“登录状态未检测”。AIAnti 设置窗口对两种主模型的 Qwen 评审统一使用 Codex CLI · Responses。Qwen 为首选或回退时，窗口显示「评审服务地址（Responses）」，Claude 主模型选 Codex 评审服务时隐藏该字段。任一主模型的通道含 Qwen 时，保存需要填写 Responses 地址，保存保留通道顺序。两侧生效的执行器均为 `codex` 时，执行器配置不会阻断检测。任一侧生效值为 `claude` 时，保存后才能检测。需要在 CLI 中使用 Anthropic 时，Claude 主模型手动设置 `claude_relay.qwen_executor = "claude"` 并移除旧键，Codex 主模型手动设置 `codex_relay.qwen_executor = "claude"`。新版 AIAnti 保存会将两项都写回 `codex` 并移除旧键。Responses 路径不支持评审已提交的 commit。 所有真实合成检测统一读取用户配置 `review.timeout` / `review.idle_timeout`（默认1800/900秒，上限3600/900秒，先到者终止）。Qwen/Qoder正式入口外围为总时间+60秒，界面3700秒覆盖最大3600+60并支持取消；极慢本地准备仍可能触发外围预算。Qoder保留2MiB输出上限，保留正式 runner 全部门禁和实际 Kimi-K3.1-Pro 证据校验。
 
@@ -69,11 +71,15 @@ API 服务显示服务地址和“认证 / API 密钥”，CLI 服务使用现�
 
 Claude 主模型的「双方案规划」提供 `enable` / `disable` 下拉选项，只修改 `claude_relay.dual_plan.enabled`，选择 `enable` 时下方显示当前配置摘要。协作方、模型、深度、综合方与失败处置在 `~/.config/ai-anti/config.json` 中编辑，编辑后重新读取配置。按 solo 运行的任务跳过双方案，当次指令与会话内 `/disable-dual-plan` 优先。
 
-Claude 主模型选 Codex 评审服务且回退含 Qwen 时，如 Responses 地址为空，可先切到 API 评审服务补填，再切回 Codex 保存。
+Claude 首选 Codex 或官方路由且回退含 `qwen` 时，如旧通道的 Responses 地址为空，可切到对应评审服务补填，再切回所选首档保存。
 
-Claude 主模型的官方路由目前在 `~/.config/ai-anti/config.json` 中手动设置。评审在 `review.channels` 中加入
-`official_api`，并在 `claude_relay.official_review` 指定 `service` 和 `model`。实施在 `claude_relay.implementation` 中指定
-`provider: "official_api"`、`service` 和 `model`。App 后端读取并保留这些设置，选项界面与 App 检测待二期。
+### Claude 主模型的评审和实施
+
+选择订阅或官方 API 评审会将 `official_api` 移到 `review.channels` 首位，并写入 `claude_relay.official_review = {service, model}`。旧 `qwen` 订阅首选回显「已有配置：旧 qwen 通道（订阅）」。显式选择订阅后才切换评审首档。首档为 `official_api` 却未选服务时，界面显示「未配置（官方路由）」，选好服务后才可编辑型号。
+
+从 `["codex","qwen","same-family"]` 切到订阅或官方 API，顺序变为 `["official_api","codex","qwen","same-family"]`。再切回 Codex 得到 `["codex","official_api","qwen","same-family"]`，Codex 失败后会先尝试上次所选官方路由。若上次保存正是首次切换，可用「恢复上次保存」恢复原链。备份已被后续保存替换时，完整恢复原链需手工调整 `review.channels`。
+
+实施可选 Claude Code 实施代理、Codex（指定模型）、订阅或官方 API。后两项写入 `claude_relay.implementation = {provider: "official_api", service, model}`。切回实施代理只移除实施节，保留评审选择。订阅实施与 AGY 共用五个型号和 Responses 双槽，官方 API 实施用厂商的 Chat Completions 端点。「检查配置」按路由验证端点、凭证和所需 CLI 版本。Claude 在 `solo` 下配置官方评审首档或官方实施时只探测 Claude CLI。「测试评审模型」使用隔离合成材料，结果标明服务与请求模型，实施只覆盖本地检查。
 
 旧 API 通道沿用 Claude 与 Codex 共享的服务、模型和凭证配置，两种协议地址独立。Codex 中新选的官方评审由 `codex_relay.review_channel=official_api` 和 `codex_relay.official_review={service,model}` 记录。其模型选择独立于共享 API 和实施。切换执行模型会保留已存密钥。千问新草稿预填官方两种协议地址，自定义留空。取消放弃全部服务与主导工具草稿，保存失败保留草稿，保存仅影响下次调用。菜单栏下拉显示当前配置（主模型、评审服务、实施服务、协作模式各一行）、设置与退出，读取或保存出错时另显示一行错误；具体设置在设置窗口中修改，不保存空地址。
 
@@ -117,7 +123,7 @@ AGY 或编辑接力路由。移除已有实施配置须手工编辑 `~/.config/a
 
 ## 离线测试
 
-AppModel 状态验收使用可手动完成请求的 fake client 和终端替身，覆盖探测状态与安装确认。独立编译并运行：
+AppModel 状态验收使用可手动完成请求的 fake client 和终端替身。旧订阅切换和未配置状态的用例让实际 Picker 绑定的请求经过临时配置根中的 Python 后端。请在仓库根目录编译并运行，可用 `AI_ANTI_TEST_PYTHON` 指定 Python 3.11+ 的绝对路径。
 
 ```bash
 mkdir -p /private/tmp/ai-anti-app-checks
@@ -131,7 +137,7 @@ swiftc -parse-as-library -module-cache-path /private/tmp/ai-anti-app-checks/modu
 /private/tmp/ai-anti-app-checks/AppModelChecks
 ```
 
-覆盖模型目录、已保存未知 ID 保留、API 服务独立草稿切换与保存回读、AGY 首次切换与单字段保存、静默检查不发布 UI、单请求门禁、前台优先、过期成功/失败、草稿保护、保存回读、取消与退出清理。
+覆盖模型目录、已保存未知 ID 保留、API 服务独立草稿切换与保存回读、Claude 旧订阅切换和厂商凭证隔离、AGY 首次切换与单字段保存、静默检查不发布 UI、单请求门禁、前台优先、过期成功/失败、草稿保护、保存回读、取消与退出清理。
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 /opt/homebrew/bin/python3.11 -m unittest discover -s apps/macos/backend/tests -v
@@ -141,11 +147,11 @@ PYTHONDONTWRITEBYTECODE=1 /opt/homebrew/bin/python3.11 -m unittest discover -s t
 测试只使用临时 fixture 和 fake CLI，并包含正式入口 prepare-only 契约，不代表线上模型实测。
 产品范围、历史证据及后续边界见 [产品说明](../../docs/MACOS_REVIEW_APP.md)。
 
-Codex 主模型可选 Codex 原生、Qoder 订阅、千问 Token Plan 或厂商直连。Token Plan 实施目录提供 `glm-5.3`、`qwen4-max`、`qwen3.8-max`、`deepseek-v4.1-flash`。已有 `deepseek-v4-pro` 实施配置可回显，此订阅实施路径尚未通过正式验收。
+Codex 主模型可选 Codex 原生、Qoder 订阅、订阅（千问 Token Plan）或官方 API。订阅实施目录提供 `glm-5.3`、`qwen4-max`、`qwen3.8-max`、`deepseek-v4.1-flash`。已有 `deepseek-v4-pro` 实施配置可回显，此订阅实施路径尚未通过正式验收。
 厂商直连实施使用固定 Chat Completions 端点：千问 `qwen4-max` / `qwen3.8-max`、Kimi `kimi-k3.1-pro` / `kimi-k3`、DeepSeek `deepseek-v4-pro` / `deepseek-flash`。选择分别写入 `codex_relay.implementation_provider=custom_api` 和 `codex_relay.direct_implementation={service,model}`。实施入口按保存值选路，每次调用都要为授权读写和外发的文本文件逐项传 `--file`。
 
 官方厂商凭证分别使用用户级 `secrets.json` 的 `qwen.value`、`kimi.value`、`deepseek.value`。每家厂商的官方评审和直连实施共用该厂商槽，两组设置均可保留、更换或清除。保存时延续现有私有备份与恢复，回滚到旧版前应恢复支持的路由配置。
-Claude 主模型可选 Claude Code 实施代理或 Codex（指定模型）。评审和实施的 Codex ID 独立保存，均支持自定义；检查配置按 Claude 实施入口的版本钉检查 Codex CLI。
+Claude 的 Codex 评审与实施 ID 独立保存，均支持自定义。检查配置按 Claude 实施入口的版本钉检查原生实施，同时选用官方评审时也检查 Responses 版本钉。
 
 原生模型 ID 切换后保留。Token Plan 实施与订阅评审共享固定 Responses 地址和双槽凭证，评审模型独立。solo 停用评审与独立实施控件。允许保存未完成认证的草稿，本地检查仅对
 当前实施路由报告缺配置；评审模型测试不证明实施可用。新 GLM 入口需独立业务外发授权，

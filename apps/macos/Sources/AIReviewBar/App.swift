@@ -80,6 +80,7 @@ extension AppModel {
     var menuReview: String {
         if saved.mode == "solo" { return "停用（solo）" }
         if saved.host == "agy" { return saved.agyReviewDescription(separator: " · ") }
+        if saved.missingOfficialReview { return ReviewService.title(savedReviewFamily) }
         let detail: String
         switch saved.channel {
         case "codex": detail = saved.reviewerModel.isEmpty ? "CLI 默认" : saved.reviewerModel
@@ -94,14 +95,13 @@ extension AppModel {
         case "agy": return saved.agyImplementationDescription(separator: " · ")
         case "codex":
             switch saved.implementationProvider {
-            case "token_plan": return "千问 Token Plan · " + saved.tokenPlanImplementationModel
+            case "token_plan": return ReviewService.title("token_plan") + " · " + saved.tokenPlanImplementationModel
             case "qoder": return "Qoder · GLM-5.3"
             case "custom_api": return ReviewService.title(saved.implementationService) + " · " + saved.implementationModel
             default: return "Codex · " + (saved.secondaryModel.isEmpty ? "每次任务指定" : saved.secondaryModel)
             }
         default:
-            return saved.claudeImplementationProvider == "codex"
-                ? "Codex · " + saved.claudeImplementationModel : "Claude Code 实施子代理"
+            return saved.claudeImplementationDescription(separator: " · ")
         }
     }
 }

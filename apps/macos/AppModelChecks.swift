@@ -38,6 +38,8 @@ import Combine
             "values": ["host": "codex", "channel": "qwen", "mode": "rules", "primary_model": "fixture", "qwen_executor": "codex", "claude_qwen_executor": "codex", "credential_present": true, "base_url": "https://fixture.invalid/anthropic", "responses_base_url": "https://fixture.invalid/v1"]]
         checkDualPlanAndReviewAddress(snapshot)
         checkOfficialRoutes(snapshot)
+        checkClaudeOfficialRoutes(snapshot)
+        try! checkClaudeLegacyAndMissingOfficialReview()
         checkAgyDualPlan(snapshot)
         checkAgyHost()
         checkExternalChanges()
@@ -119,13 +121,15 @@ import Combine
         model.switchHost("claude")
         model.draft.secretAction = "replace"; model.draft.secret = "fake-secret"
         model.switchReviewFamily("token_plan")
-        assert(model.draft.channel == "qwen" && model.draft.qwenModel == "qwen3.8-max")
-        assert(model.draft.secret.isEmpty && model.draft.baseURL.contains("qianwenaiapi"))
-        model.draft.qwenModel = "deepseek-v4-pro"; model.draft.secretAction = "replace"; model.draft.secret = "other-secret"
+        assert(model.draft.channel == "official_api" && model.draft.reviewModel == "qwen3.8-max")
+        assert(model.draft.implementationKeyInput.isEmpty && model.draft.implementationURL.contains("qianwenaiapi"))
+        model.draft.reviewModel = "deepseek-v4-pro"; model.draft.implementationKeyInput = "other-secret"
         model.switchReviewFamily("custom_api")
         assert(model.draft.qwenModel == "custom-api-id" && model.draft.secret == "fake-secret")
         assert(model.draft.baseURL == "https://fixture.invalid/anthropic")
-        model.switchReviewFamily("token_plan"); assert(model.draft.secret == "other-secret" && model.draft.qwenModel == "deepseek-v4-pro")
+        model.switchReviewFamily("token_plan")
+        assert(model.draft.implementationKeyInput == "other-secret" && model.draft.reviewModel == "deepseek-v4-pro")
+        assert(model.draft.qwenModel == "custom-api-id")
         let failedDraft = model.draft
         model.save(); assert(front.requests.last?["secret"] == nil)
         let postedActions = front.requests.last?["secret_actions"] as! [String: [String: String]]
@@ -269,22 +273,24 @@ import Combine
                 legacyFront.complete(.success(checked))
             }
         }
-        // The shared legacy profile editor retains both protocol addresses and all unsaved actions.
+        // Both profiles retain protocol addresses and unsaved actions across routes and hosts.
         model.refresh(); front.complete(.success(apiSnapshot))
         model.switchHost("claude")
         model.switchReviewFamily("token_plan")
-        model.draft.baseURL = "https://one.invalid/a"; model.draft.responsesBaseURL = "https://one.invalid/r"
-        model.draft.secretAction = "replace"; model.draft.secret = "one"
-        model.draft.qwenModel = "deepseek-v4-pro"
-        assert(model.draft.secret == "one", "Changing a model must retain service credentials")
+        model.draft.profiles["token_plan"]?.baseURL = "https://one.invalid/a"
+        model.draft.implementationURL = "https://one.invalid/r"
+        model.draft.implementationKeyInput = "one"
+        model.draft.reviewModel = "deepseek-v4-pro"
+        assert(model.draft.implementationKeyInput == "one", "Changing a model must retain service credentials")
         model.switchReviewFamily("custom_api")
         model.draft.baseURL = "https://two.invalid/a"; model.draft.responsesBaseURL = "https://two.invalid/r"
         model.draft.secretAction = "clear"
         assert(model.draft.secret.isEmpty)
         model.switchReviewFamily("token_plan")
-        assert(model.draft.baseURL == "https://one.invalid/a" && model.draft.responsesBaseURL == "https://one.invalid/r" && model.draft.secret == "one")
-        model.switchHost("claude"); assert(model.draft.responsesBaseURL == "https://one.invalid/r")
-        model.switchHost("codex"); assert(model.draft.responsesBaseURL == "https://one.invalid/r")
+        assert(model.draft.profiles["token_plan"]?.baseURL == "https://one.invalid/a"
+               && model.draft.implementationURL == "https://one.invalid/r" && model.draft.implementationKeyInput == "one")
+        model.switchHost("claude"); assert(model.draft.implementationURL == "https://one.invalid/r")
+        model.switchHost("codex"); assert(model.draft.implementationURL == "https://one.invalid/r")
         model.switchReviewFamily("custom_api"); assert(model.draft.secretAction == "clear" && model.draft.baseURL == "https://two.invalid/a")
         model.discard(); assert(!model.dirty)
         var serviceSnapshot = snapshot
@@ -1133,7 +1139,7 @@ import Combine
         assert(model.draft.reviewModel == "kimi-k3")
         assert(model.secondaryOptions.map(\.id) == ["glm-5.3", "qwen4-max", "qwen3.8-max", "deepseek-v4-pro", "deepseek-v4.1-flash"])
         assert(model.requiredCLIs.first { $0.id == .codex }?.roles == ["评审", "实施"])
-        assert(model.draft.agyImplementationDescription(separator: " · ") == "千问 Token Plan · deepseek-v4-pro")
+        assert(model.draft.agyImplementationDescription(separator: " · ") == "订阅（千问 Token Plan） · deepseek-v4-pro")
         for (service, names) in [("qwen", ["qwen4-max", "qwen3.8-max"]),
                                  ("kimi", ["kimi-k3.1-pro", "kimi-k3"]),
                                  ("deepseek", ["deepseek-v4-pro", "deepseek-flash"])] {
@@ -1154,8 +1160,8 @@ import Combine
         official["primary_model"] = ""
         official["agy_relay"] = ["review": changedReview, "implementation": changedImpl]
         front.complete(.success(["values": official]))
-        assert(!model.dirty && model.title == "AGY → Kimi 官方直连 · kimi-k3")
-        assert(model.saved.agyImplementationDescription(separator: " · ") == "DeepSeek 官方直连 · deepseek-flash")
+        assert(!model.dirty && model.title == "AGY → 官方 API（Kimi） · kimi-k3")
+        assert(model.saved.agyImplementationDescription(separator: " · ") == "官方 API（DeepSeek） · deepseek-flash")
 
         var invalid = claude
         invalid["agy_relay_error"] = "agy_relay.implementation 无效"
@@ -1239,8 +1245,6 @@ import Combine
         model.draft.vendorCredentials["kimi"] = VendorCredential(action: "clear")
         model.switchHost("claude")
         assert(model.reviewFamily == "custom_api" && model.draft.reviewModel == "legacy-vendor-model")
-        model.switchReviewFamily("deepseek")
-        assert(model.reviewFamily == "custom_api")
         model.switchHost("codex")
         assert(model.draft.reviewModel == "kimi-k3" && model.draft.implementationModel == "deepseek-flash")
         model.save()
@@ -1278,6 +1282,189 @@ import Combine
         model.switchHost("claude")
         assert(model.draft.reviewModel == token.model)
         print("PASS: AppModel official review, independent implementation and vendor credential drafts")
+    }
+
+    @MainActor static func checkClaudeOfficialRoutes(_ snapshot: [String: Any]) {
+        let front = FakeClient()
+        let model = AppModel(foreground: front, background: FakeClient(), automatic: false)
+        let codex = ["service": "deepseek", "model": "deepseek-v4-pro"]
+        let agy = ["provider": "official_api", "service": "qwen", "model": "qwen4-max"]
+        let claude = ["service": "kimi", "model": "kimi-k3"]
+        var state = snapshot
+        var values = snapshot["values"] as! [String: Any]
+        values.merge(["host": "claude", "channel": "same-family", "claude_channel": "same-family",
+                      "codex_channel": "official_api", "official_review": codex, "direct_implementation": codex,
+                      "implementation_provider": "custom_api", "claude_official_review": claude,
+                      "claude_implementation_provider": "official_api", "claude_official_implementation": claude,
+                      "agy_relay": ["review": agy, "implementation": agy]]) { _, fixture in fixture }
+        state["values"] = values
+        model.refresh(); front.complete(.success(state))
+        assert(!model.dirty && model.draft.selectedImplementationService == "kimi")
+        assert(model.requiredCLINames == ["claude"] && model.requiredCLIs.first?.roles == ["主模型", "评审"])
+        assert(model.draft.claudeImplementationDescription(separator: " · ") == "官方 API（Kimi） · kimi-k3")
+        assert(model.draft.implementationModelEnabled)
+        assert(model.secondaryOptions.map(\.id) == ["kimi-k3.1-pro", "kimi-k3"])
+        model.vendorCredential(for: model.draft.selectedImplementationService).wrappedValue =
+            VendorCredential(action: "replace", secret: "claude-fixture")
+        assert(model.draft.vendorCredentials["deepseek"] == VendorCredential())
+
+        model.draft.selectedImplementationService = "token_plan"
+        assert(model.requiredCLINames == ["claude", "codex"] && model.requiredCLIs.last?.roles == ["实施"])
+        assert(model.secondaryOptions.map(\.id) == ["glm-5.3", "qwen4-max", "qwen3.8-max", "deepseek-v4-pro", "deepseek-v4.1-flash"])
+        model.draft.claudeImplementationSelectedModel = "deepseek-v4-pro"
+        assert(model.draft.claudeImplementationDescription(separator: " · ") == "订阅（千问 Token Plan） · deepseek-v4-pro")
+        model.reviewServiceSelection.wrappedValue = ReviewService.directGroup
+        assert(model.draft.activeOfficialReview?.dictionary == claude, "The group's preferred vendor comes from Claude")
+        assert(model.requiredCLINames == ["claude", "codex"] && model.requiredCLIs.last?.roles == ["评审", "实施"])
+        model.draft.selectedImplementationService = "kimi"
+        assert(model.requiredCLINames == ["claude", "codex"] && model.requiredCLIs.last?.roles == ["评审"])
+        model.draft.claudeImplementationSelectedModel = "kimi-k3"
+        model.switchHost("codex")
+        assert(model.draft.activeOfficialReview?.dictionary == codex && model.draft.selectedImplementationService == "deepseek")
+        model.switchHost("agy")
+        assert(model.draft.activeOfficialReview?.service == "qwen" && model.draft.selectedImplementationService == "qwen")
+        model.switchHost("claude")
+        assert(model.draft.activeOfficialReview?.dictionary == claude && model.draft.selectedImplementationService == "kimi")
+        model.save()
+        let request = front.requests.last!
+        let posted = request["values"] as! [String: Any]
+        let actions = request["secret_actions"] as! [String: [String: String]]
+        assert(posted["claude_official_review"] as? [String: String] == claude)
+        assert(posted["claude_official_implementation"] as? [String: String] == claude)
+        assert(posted["claude_implementation_provider"] as? String == "official_api")
+        assert(posted["official_review"] as? [String: String] == codex)
+        assert(posted["direct_implementation"] as? [String: String] == codex)
+        assert(posted["agy_review_route"] == nil && posted["agy_implementation_route"] == nil)
+        assert(actions["kimi"]?["value"] == "claude-fixture" && actions["deepseek"] == nil && actions["qwen"] == nil)
+        values["channel"] = "official_api"
+        values["claude_channel"] = "official_api"
+        state["values"] = values
+        front.complete(.success(state))
+        assert(!model.dirty && model.title == "Claude → 官方 API（Kimi） · Responses · kimi-k3")
+        model.draft.channel = "same-family"
+        assert(model.requiredCLINames == ["claude", "codex"] && model.requiredCLIs.last?.roles == ["回退评审"])
+        model.draft.mode = "solo"
+        assert(model.requiredCLINames == ["claude"])
+        model.draft.claudeOfficialReview = nil
+        model.draft.qwenModel = "kimi-k3"
+        model.reviewService.wrappedValue = "kimi"
+        assert(model.draft.reviewModel == "kimi-k3" && model.draft.qwenModel == "kimi-k3")
+        print("PASS: checkClaudeOfficialRoutes")
+    }
+
+    @MainActor static func checkClaudeLegacyAndMissingOfficialReview() throws {
+        let front = FakeClient()
+        let model = AppModel(foreground: front, background: FakeClient(), automatic: false)
+        let files = FileManager.default
+        let root = URL(fileURLWithPath: "/private/tmp", isDirectory: true).appendingPathComponent(UUID().uuidString)
+        let config = root.appendingPathComponent(".config/ai-anti/config.json")
+        try files.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let token = ServiceProfile.initial("token_plan")
+        let initial: [String: Any] = [
+            "review": ["channels": ["qwen", "codex", "same-family"]],
+            "claude_relay": ["qwen_executor": "codex"],
+            "codex_relay": ["qwen_executor": "codex"],
+            "model_services": ["version": 1, "active_api": "token_plan",
+                               "profiles": ["token_plan": token.dictionary, "custom_api": ServiceProfile.initial("custom_api").dictionary]],
+            "plugins": ["qwen": token.dictionary],
+        ]
+        try JSONSerialization.data(withJSONObject: initial).write(to: config)
+        let source = files.currentDirectoryPath
+        let backend = source + "/apps/macos/backend/control.py"
+        let environment = ProcessInfo.processInfo.environment
+        let python = environment["AI_ANTI_TEST_PYTHON"] ??
+            ["/opt/homebrew/bin/python3.11", "/usr/local/bin/python3.11"].first(where: files.isExecutableFile(atPath:))
+        func completeBackendRequest() throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: python ?? "/usr/bin/env")
+            process.arguments = (python == nil ? ["python3"] : []) +
+                ["-B", backend, "--config-root", root.path, "--source-root", source]
+            process.environment = environment.merging(["HOME": root.path, "CODEX_HOME": root.path + "/.codex",
+                                                       "CLAUDE_CONFIG_DIR": root.path + "/.claude"]) { _, fixture in fixture }
+            let stdin = Pipe(), stdout = Pipe()
+            process.standardInput = stdin
+            process.standardOutput = stdout
+            try process.run()
+            try stdin.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: front.requests.last!))
+            try stdin.fileHandleForWriting.close()
+            let output = stdout.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            let reply = try JSONSerialization.jsonObject(with: output) as! [String: Any]
+            assert(reply["ok"] as? Bool == true, "\(reply["error"] ?? "backend request failed")")
+            front.complete(.success(reply["data"] as! [String: Any]))
+        }
+        func savedConfig() throws -> [String: Any] {
+            try JSONSerialization.jsonObject(with: Data(contentsOf: config)) as! [String: Any]
+        }
+        func channels(_ stored: [String: Any]) -> [String] {
+            (stored["review"] as! [String: Any])["channels"] as! [String]
+        }
+        func legacyModel(_ stored: [String: Any]) -> String {
+            (stored["plugins"] as! [String: [String: Any]])["qwen"]!["model"] as! String
+        }
+
+        model.refresh(); try completeBackendRequest()
+        let picker = model.reviewServiceSelection
+        assert(!model.dirty && picker.wrappedValue == "legacy_qwen_token_plan")
+        assert(ReviewService.title(picker.wrappedValue) == "已有配置：旧 qwen 通道（订阅）")
+        model.draft.reviewModel = "qwen4-max"
+        assert(model.draft.channel == "qwen" && model.draft.claudeOfficialReview == nil)
+        model.discard()
+        model.draft.mode = "auto"
+        model.save()
+        let modeOnly = front.requests.last!["values"] as! [String: Any]
+        assert(modeOnly["channel"] as? String == "qwen" && modeOnly["claude_official_review"] is NSNull)
+        assert((modeOnly["host_updates"] as? [String: [String: String]])?.isEmpty == true)
+        try completeBackendRequest()
+        let before = try savedConfig()
+        assert(channels(before) == ["qwen", "codex", "same-family"])
+        picker.wrappedValue = "token_plan"
+        assert(picker.wrappedValue == "token_plan" && model.draft.reviewModel == token.model)
+        assert(!model.showsReviewAddress)
+        model.save()
+        let migrated = front.requests.last!["values"] as! [String: Any]
+        assert(migrated["channel"] as? String == "official_api")
+        assert(migrated["claude_official_review"] as? [String: String] == ["service": "token_plan", "model": token.model])
+        let updates = migrated["host_updates"] as! [String: [String: String]]
+        assert(updates["claude"] == ["channel": "official_api"])
+        try completeBackendRequest()
+        var stored = try savedConfig()
+        assert(channels(stored) == ["official_api", "qwen", "codex", "same-family"])
+        assert(([model.saved.channel] + model.fallbacks) == channels(stored))
+        assert(!model.dirty)
+        model.reviewServiceSelection.wrappedValue = "custom_api"
+        assert(model.draft.channel == "qwen" && model.reviewServiceSelection.wrappedValue == "custom_api")
+        assert(ReviewService.title("custom_api") == "自定义 API")
+        assert(ReviewService.vendorTitle("qwen") == "千问按量")
+
+        var relay = stored["claude_relay"] as! [String: Any]
+        relay.removeValue(forKey: "official_review")
+        stored["claude_relay"] = relay
+        try JSONSerialization.data(withJSONObject: stored).write(to: config)
+        model.refresh(); try completeBackendRequest()
+        assert(model.draft.missingOfficialReview && model.draft.reviewModel.isEmpty)
+        assert(ReviewService.title(model.reviewServiceSelection.wrappedValue) == "未配置（官方路由）")
+        assert(model.reviewerOptions == [ModelOption(id: "", label: "未配置")])
+        model.draft.reviewModel = "unintended-edit"
+        assert(model.draft.qwenModel == token.model && !model.dirty)
+        model.draft.mode = "force"
+        model.save()
+        try completeBackendRequest()
+        let after = try savedConfig()
+        assert(legacyModel(before) == legacyModel(after))
+        model.draft.claudeImplementationProvider = "official_api"
+        let requestCount = front.requests.count
+        model.save()
+        assert(front.requests.count == requestCount && model.message == "Claude 官方实施服务未配置")
+        model.discard()
+        model.draft.channel = "codex"
+        model.save(); try completeBackendRequest()
+        model.draft.channel = "official_api"
+        let afterCodexSave = front.requests.count
+        model.save()
+        assert(front.requests.count == afterCodexSave && model.message == "Claude 官方评审服务未配置")
+        print("PASS: checkClaudeLegacyAndMissingOfficialReview")
     }
 
     @MainActor static func checkDualPlanAndReviewAddress(_ snapshot: [String: Any]) {

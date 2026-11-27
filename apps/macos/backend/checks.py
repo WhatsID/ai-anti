@@ -281,7 +281,7 @@ def local_agy(store, snapshot, source):
             profile = v['model_services']['profiles']['token_plan']
             services.token_plan_destination(profile['responses_base_url'], 'responses', CheckError)
             if not store.credential_status(profile['credential_paths'], profile['credential_key'])[0]:
-                raise CheckError('实施 Token Plan 凭证未配置或不可解析')
+                raise CheckError('实施' + official_service_label('token_plan') + '凭证未配置或不可解析')
         elif relay_routes.vendor_service(implementation) and not store.credential_status(*vendor_slot(implementation))[0]:
             raise CheckError('实施厂商凭证未配置或不可解析')
         if v['token_plan_accounts']['auto_failover'] and (token_impl or is_token_plan_review(v)):
@@ -320,12 +320,15 @@ def local_agy(store, snapshot, source):
                   f'AGY {version}（{compatibility}）{dual_detail}；未验证登录、额度或实施模型可调用，评审检测不能替代实施证据', snapshot)
 
 
+def official_service_label(service):
+    if service == 'token_plan':
+        return '订阅（千问 Token Plan）'
+    vendor = {'qwen': '千问按量', 'kimi': 'Kimi', 'deepseek': 'DeepSeek'}[service]
+    return '官方 API（' + vendor + '）'
+
+
 def agy_route_label(route):
-    service = 'Codex'
-    if relay_routes.uses_token_plan(route):
-        service = 'Token Plan'
-    elif relay_routes.is_official(route):
-        service = route['service']
+    service = official_service_label(route['service']) if relay_routes.is_official(route) else 'Codex'
     return service + ' · ' + (route['model'] or 'CLI 默认')
 
 
@@ -346,8 +349,10 @@ def validate_agy_review(store, values, *, check_accounts=True):
 
 
 def official_review(values):
-    if values.get('channel') != services.OFFICIAL_CHANNEL or values.get('host') == 'claude':
+    if values.get('channel') != services.OFFICIAL_CHANNEL:
         return None
+    if values.get('host') == 'claude':
+        return values['claude_official_review']
     if values.get('host') == 'agy':
         route = values['agy_review_route']
         return {key: route[key] for key in ('service', 'model')} if relay_routes.is_official(route) else None
@@ -394,25 +399,30 @@ def review_model(values):
     return official['model'] if official else values['qwen_model']
 
 
-def reject_claude_official_check(values):
-    if values['host'] == 'claude' and (
-            values['claude_implementation_provider'] == services.OFFICIAL_CHANNEL
-            or (values['mode'] != 'solo' and values['channel'] == services.OFFICIAL_CHANNEL)):
-        raise CheckError('Claude 主模型的官方评审/实施暂由 Claude Code 会话验证，App 检测待二期')
+def claude_official_review_selected(values):
+    selected = values['host'] == 'claude' and values['channel'] == services.OFFICIAL_CHANNEL
+    if selected and official_review(values) is None:
+        raise CheckError('Claude 官方评审服务未配置')
+    return selected
 
 
 def local(store, source=None):
     snapshot = store.read()
     v = snapshot['values']
-    reject_claude_official_check(v)
     if v['host'] == 'agy':
         return local_agy(store, snapshot, source)
+    claude_review = claude_official_review_selected(v)
+    claude = v['host'] == 'claude'
+    solo = v['mode'] == 'solo'
+    claude_official_impl = v['claude_official_implementation'] if claude else None
+    claude_official_solo = solo and (claude_review or claude_official_impl is not None)
     if v['channel'] == 'qoder' and v['host'] != 'codex': raise CheckError('Qoder 暂不支持 Claude 主模型')
-    validate_review_destination(v)
-    # Validation builds bytes but never writes them.
-    check_values = {k: val for k, val in v.items() if k not in OPTIONAL_SAVE_KEYS}
-    store.outputs(check_values, '')
-    claude_codex_implementation = v['host'] == 'claude' and v['mode'] != 'solo' and v['claude_implementation_provider'] == 'codex'
+    if not claude_official_solo:
+        validate_review_destination(v)
+        # The save preview may read credential files, including both subscription slots.
+        check_values = {k: val for k, val in v.items() if k not in OPTIONAL_SAVE_KEYS}
+        store.outputs(check_values, '')
+    claude_codex_implementation = claude and not solo and v['claude_implementation_provider'] == 'codex'
     try:
         root = source_root(store, source)
     except CheckError as exc:
@@ -420,25 +430,39 @@ def local(store, source=None):
             raise CheckError('无法定位 ai-anti 源码，未检查实施版本') from exc
         raise
     review_budgets(store, root)
-    active_implementation = v['host'] == 'codex' and v['mode'] != 'solo'
+    active_implementation = v['host'] == 'codex' and not solo
+    if solo:
+        claude_official_impl = None
+    claude_token_impl = claude_official_impl is not None and claude_official_impl['service'] == 'token_plan'
     implementation = active_implementation and v['implementation_provider'] == 'token_plan'
     direct_implementation = v['direct_implementation'] if active_implementation and v['implementation_provider'] == 'custom_api' else None
-    api_review = v['channel'] in ('qwen', services.OFFICIAL_CHANNEL)
-    if implementation:
+    if claude_official_impl and not claude_token_impl:
+        direct_implementation = claude_official_impl
+    api_review = not claude_official_solo and v['channel'] in ('qwen', services.OFFICIAL_CHANNEL)
+    if claude_review and api_review and not store.credential_status(*review_slot(v))[0]:
+        raise CheckError('没有找到可解析的评审服务凭证')
+    if implementation or claude_token_impl:
         profile = v['model_services']['profiles']['token_plan']
+        if claude_token_impl:
+            services.token_plan_destination(profile['responses_base_url'], 'responses', CheckError)
         if not profile['responses_base_url']:
-            raise CheckError('实施 Token Plan Responses 地址未配置')
+            raise CheckError('实施' + official_service_label('token_plan') + ' Responses 地址未配置')
         if not store.credential_status(profile['credential_paths'], profile['credential_key'])[0]:
-            raise CheckError('实施 Token Plan 凭证未配置或不可解析')
+            raise CheckError('实施' + official_service_label('token_plan') + '凭证未配置或不可解析')
     if direct_implementation and not store.credential_status(*vendor_slot(direct_implementation))[0]:
         raise CheckError('实施厂商凭证未配置或不可解析')
-    if v['token_plan_accounts']['auto_failover'] and (implementation or is_token_plan_review(v)):
+    if v['token_plan_accounts']['auto_failover'] and (implementation or claude_token_impl
+                                                    or api_review and is_token_plan_review(v)):
         validate_accounts(store, v)
     qoder_implementation = active_implementation and v['implementation_provider'] == 'qoder'
-    names = {v['host'], review_executor(v) if api_review else 'qodercli' if v['channel'] == 'qoder' else 'codex'}
+    names = {v['host']}
+    if api_review:
+        names.add(review_executor(v))
+    elif not claude_official_solo and not (claude_official_impl and v['channel'] == 'same-family'):
+        names.add('qodercli' if v['channel'] == 'qoder' else 'codex')
     if qoder_implementation:
         names.add('qodercli')
-    if claude_codex_implementation:
+    if claude_codex_implementation or claude_token_impl:
         names.add('codex')
     with tempfile.TemporaryDirectory(prefix='ai-anti-local-') as temp:
         for name in names:
@@ -448,21 +472,30 @@ def local(store, source=None):
                 raise CheckError(name + ' --version 失败；原始输出已隐藏')
             if name == 'codex' and claude_codex_implementation:
                 check_claude_codex_version(root, log)
+            if name == 'codex' and (claude_review and api_review or claude_token_impl):
+                check_responses_codex_version(root, log)
             if name == 'qodercli' and qoder_implementation:
                 version = log.read_text('utf-8').strip()
                 if version != '1.1.77':
                     raise CheckError('Qoder 实施要求 qodercli 1.1.77')
-    if api_review and not store.credential_status(*review_slot(v))[0]:
+    if api_review and not claude_review and not store.credential_status(*review_slot(v))[0]:
         raise CheckError('没有找到可解析的评审服务凭证')
     if store.read()['signature'] != snapshot['signature']:
         raise CheckError('检测中配置或凭证发生变化，结果作废')
     if direct_implementation:
-        route = direct_implementation['service'] + ' · ' + direct_implementation['model'] + ' · Chat Completions'
+        route = official_service_label(direct_implementation['service']) + ' · ' + direct_implementation['model'] + ' · Chat Completions'
     elif claude_codex_implementation:
         route = 'Codex · ' + v['claude_implementation_model'] + ' · 关联工作树实施'
+    elif implementation or claude_token_impl:
+        selected = claude_official_impl['model'] if claude_token_impl else v['token_plan_implementation_model']
+        route = official_service_label('token_plan') + ' · ' + selected + ' · Responses'
     else:
-        route = ('停用独立实施' if v['mode'] == 'solo' else 'Claude Code 实施代理' if v['host'] == 'claude' else 'Qoder 订阅 · GLM-5.3 · qodercli 1.1.77' if qoder_implementation else 'Token Plan · ' + v['token_plan_implementation_model'] + ' · Responses' if implementation else 'Codex 原生 · ' + (v['secondary_model'] or '未指定'))
-    return result('local', 'passed', '本地检查通过；实施：' + route + '；未验证登录、额度或实施模型可调用，评审检测不能替代实施证据', snapshot)
+        route = ('停用独立实施' if solo else 'Claude Code 实施代理' if claude else 'Qoder 订阅 · GLM-5.3 · qodercli 1.1.77' if qoder_implementation else 'Codex 原生 · ' + (v['secondary_model'] or '未指定'))
+    review_detail = ''
+    if api_review and (selection := official_review(v)):
+        review_detail = '；评审：' + official_service_label(selection['service']) + ' · ' + selection['model']
+    return result('local', 'passed', '本地检查通过；实施：' + route + review_detail +
+                  '；未验证登录、额度或实施模型可调用，评审检测不能替代实施证据', snapshot)
 
 def validate_accounts(store, values):
     import model_services
@@ -512,8 +545,8 @@ def qwen_evidence(status, manifest, values):
     official = official_review(values)
     if official:
         expected['service'] = official['service']
-    if values.get('host') == 'agy':
-        expected['relay'] = 'agy'
+    if values.get('host') == 'agy' or official and values.get('host') == 'claude':
+        expected['relay'] = values['host']
     if status.get('completed') is not True or manifest.get('mode') != 'diff':
         raise ValueError()
     for item in (status, manifest):
@@ -535,7 +568,7 @@ def qoder_evidence(status, manifest):
 def real(store, source=None, timeout=None):
     snapshot = store.read()
     v = snapshot['values']
-    reject_claude_official_check(v)
+    claude_review = claude_official_review_selected(v)
     if v['channel'] == 'qoder' and v['host'] != 'codex': raise CheckError('Qoder 暂不支持 Claude 主模型')
     if v['mode'] == 'solo': raise CheckError('solo 模式停用交叉评审')
     agy = v['host'] == 'agy'
@@ -577,8 +610,8 @@ def real(store, source=None, timeout=None):
                     '--repo', str(repo), '--files', 'sample.txt', '--scale', '单用户本机合成检测，无部署',
                     '--out', str(out), '--channel', v['channel'], '--qwen-executor', review_executor(v),
                     '--timeout', str(timeout), '--idle-timeout', str(idle_timeout), '--max-output-bytes', str(8*1024*1024)]
-            if agy:
-                argv += ['--relay', 'agy', '--config', str(store.paths['ai'])]
+            if agy or claude_review:
+                argv += ['--relay', v['host'], '--config', str(store.paths['ai'])]
             if v['channel'] == 'qwen' and review_executor(v) == 'codex':
                 argv += ['--responses-base-url', v['responses_base_url']]
             if run(argv, repo, temp / 'runner.log', timeout=timeout+60, limit=8*1024*1024, env=env) != 0:
@@ -631,4 +664,6 @@ def real(store, source=None, timeout=None):
             reply['message'] += '；评审：' + agy_route_label(v['agy_review_route'])
         if api_review:
             reply.update(token_plan_accounts=status.get('token_plan_accounts', dict(enabled=False)), requested_model=review_model(v), model_evidence='requested_only' if review_executor(v) == 'codex' else 'actual')
+            if official_review(v):
+                reply['message'] += '；评审：' + official_service_label(status['service']) + ' · ' + status['requested_model'] + '（requested_only）'
         return reply

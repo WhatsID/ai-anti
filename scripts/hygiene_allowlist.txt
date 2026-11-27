@@ -59,6 +59,7 @@ apps/macos/backend/tests/test_review_services.py:https://user:password@fixture.i
 apps/macos/backend/tests/test_review_services.py:qwen3.8-max
 docs/MACOS_REVIEW_APP.md:Qwen3.8-Max
 docs/MACOS_REVIEW_APP.md:千问 Token Plan
+adapters/claude-code/commands/official-review.md:千问 Token Plan
 
 # 独立实施来源的公开产品名称；仅放行本轮实际命中的具体文件
 README.md:Token Plan
