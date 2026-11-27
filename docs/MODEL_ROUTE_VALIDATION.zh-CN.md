@@ -57,7 +57,18 @@
 | DeepSeek 官方直连 | `deepseek-v4-pro` | 22.0 秒 | 一次通过 |
 | DeepSeek 官方直连 | `deepseek-flash` | 3.6 秒 | 一次通过 |
 
-验收范围为 Claude 主导的正式 CLI 合成方案评审与隔离单文件实施，未覆盖 `/official-review` 在真实业务方案上的使用、增量（diff）评审的真实调用，以及 App 界面（二期）。原始产物（含两组首轮失败日志、复测输出、各工作树、逐项临时配置与 `acceptance.json`）留存于该 Claude Code 会话暂存区 `<scratchpad>/phase-b`。
+验收范围为 Claude 主导的正式 CLI 合成方案评审与隔离单文件实施，以及下文按命令模板的实际调用；未覆盖 `/official-review` 在真实业务方案上的使用和 App 界面（二期）。原始产物（含两组首轮失败日志、复测输出、各工作树、逐项临时配置与 `acceptance.json`）留存于该 Claude Code 会话暂存区 `<scratchpad>/phase-b`。
+
+### 按 `/official-review` 命令模板的实际调用（Kimi `kimi-k3`）
+
+同日由同一会话按已安装的 [`/official-review`](../adapters/claude-code/commands/official-review.md) 模板逐步执行：用模板的预检代码读取用户配置中的 `claude_relay.official_review`（为此临时写入 Kimi `kimi-k3`，结束后删除并与备份逐字节核对），核对接收方与外发材料，选用从未存在的 `--out`，再逐条完成模板的成功核对。两次均退出 0，`status.json` 与 `manifest.json` 的完成字段、`relay == "claude"`、服务与请求型号一致，`requested_only`，两种模式的 `requested_effort` 均为 `medium`。
+
+| 模式 | `--repo` | 阶段与材料核对 | 结论 |
+|---|---|---|---|
+| diff | 合成仓库的 detached 候选工作树，预置「无偶数时 `return 0`」的错误实现 | 仅 `review` 阶段；`manifest` 的 `repo` 与 `head` 等于候选树；按 `manifest.sources.review` 由分块重组的 `scope-changes.jsonl` 只含 `numbers_sample.py`，冻结补丁含 `return 0` 且哈希与改动记录一致 | 通过（约 30 秒）。报告以必修指出第 6 行应返回 `None`，并说明 `[0]` 与 `[]` 返回值无法区分 |
+| plan | 合成仓库根，送审同一份预置错误的方案 | `inventory` 读取 request，`review` 读取 request、方案与独立清单，两阶段必读材料全部读取 | 通过（约 90 秒）。独立清单先列出空输入与全奇数返回 `None`，方案评审以「高｜必修」指出「返回 0」与需求冲突，并指出方案测试用例无法暴露该错误 |
+
+产物位于同一暂存区 `<scratchpad>/official-live`。模板第 4 项需按 `manifest.sources` 记录的分块路径重组冻结材料，直接读取原路径不存在，措辞可在后续维护时写得更具体。
 
 ## 已有 API 证据
 

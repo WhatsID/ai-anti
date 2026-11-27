@@ -443,3 +443,4 @@
 - [ ] 中｜**二期实现 App 界面和检测** — 为 Claude 主模型补充官方评审与实施的服务及型号选择、状态显示和本地及真实检测。｜来源：用户第 3 轮范围裁决
 - [x] 中｜**阶段 B 完成 Claude Code 原生会话验收** — 获用户单独确认额度消耗后，用合成仓库逐项完成核心 18 项（7 评审 + 11 实施）的正式运行和独立验收。Token Plan `qwen3.8-max` 评审作为可选第 19 项单列。[模型路由验证](MODEL_ROUTE_VALIDATION.zh-CN.md)｜来源：第 1 轮方案评审 #1、#9 2026-11-27 完成：核心 17/18（Kimi `kimi-k3.1-pro` 评审协议阻塞），可选第 19 项通过。
 - [ ] 中｜**Kimi `kimi-k3.1-pro` 官方评审的空文本消息** — 2026-11-27 Claude 宿主两次复测（含用户指示的第三次运行）均复现：模型在首次读取材料前输出空文本，Codex CLI 0.169.1 把它带进下一次 Responses 请求，Kimi 返回 `Invalid request: text content is empty`。评估在 Codex 配置层规避空助手消息，或错峰复测后补登记。[模型路由验证](MODEL_ROUTE_VALIDATION.zh-CN.md)｜来源：阶段 B 原生会话验收
+- [ ] 低｜**明确 `/official-review` 冻结材料的重组方式** — 成功核对第 4 项要求按 `manifest.sources` 重组 `scope-changes.jsonl`，材料实际按分块存放，编排者按字面直接读取原路径会找不到文件。补写按 `blocks[].path` 拼接并核对 `sha256` 的做法。｜来源：2026-11-27 按命令模板的实际调用
