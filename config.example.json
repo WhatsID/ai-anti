@@ -20,6 +20,7 @@
     }
   },
   "claude_relay": {
+    "official_review": null,
     "qwen_executor": "claude",
     "implementation": {"provider": "codex", "model": "gpt-6.2-sol",
                        "effort": "high"},

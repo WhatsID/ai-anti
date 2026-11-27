@@ -208,6 +208,16 @@ class ClaudeCodexImplement(unittest.TestCase):
         self.assertFalse(self.calls.exists())
         self.assertFalse(self.version_calls.exists())
 
+    def test_claude_official_implementation_rejected_by_native_entry(self):
+        self.config.write_text(json.dumps({'claude_relay': {'implementation': {
+            'provider': 'official_api', 'service': 'kimi', 'model': 'kimi-k3',
+        }}}))
+        result = self.invoke()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('implementation.py --relay claude', result.stderr)
+        self.assertFalse(self.out.exists())
+        self.assertEqual(self.call_counts(), (0, 0))
+
     def test_invalid_effort_stops_before_codex_starts(self):
         self.configure_effort('XHIGH')
         result = self.invoke()

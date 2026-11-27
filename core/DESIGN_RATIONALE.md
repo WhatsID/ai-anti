@@ -608,3 +608,16 @@ R2 逐字保留用户答复，简短指代所需的提问或选项原文按原�
 
 直接做的小任务照常执行。`solo` 或明确跳过评审、对既有材料发起单步评审或复核、同任务前序
 已确认分析与修复方向或复用有效方案，以及用户当次明确要求跳过思路确认，均免第 0 步。
+
+## 2026-11-27 ｜ Claude 主导接入官方评审与实施
+
+[模型路由验证](../docs/MODEL_ROUTE_VALIDATION.zh-CN.md) 要求 Claude Code 原生会话验收 18 项，
+当时 Claude 主模型还缺正式入口。离线探针观察到 `review.py --relay claude` 报 argparse
+`invalid choice`，CLI 的 `claude_implementation` 报 `must be an object with provider codex`，
+App 后端的同名解析报「必须为 provider=codex 的对象」。App 读取首档是 `official_api` 的配置时，
+也会报「评审通道配置无效」。
+
+- **官方实施失败即停**。沿用 2026-11-18 指定 Codex 实施模型的失败处置，防止失败后自动换人或换模型，
+  绕过用户固定的实施模型。
+- **同模型不自审**。第 5 步已要求 Codex 实施的增量跳过 `codex` 评审档。官方实施沿用同一理由，
+  跳过服务和模型都与实施相同的官方评审档，保留独立的增量评审。

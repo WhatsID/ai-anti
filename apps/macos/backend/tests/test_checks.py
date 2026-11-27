@@ -39,6 +39,38 @@ class CheckTests(unittest.TestCase):
         link.symlink_to(checkout / AGY_PLUGIN, target_is_directory=True)
         return link
 
+    def test_claude_official_checks_stop_before_reading_credentials_or_running_cli(self):
+        store = Store(self.root)
+        review = dict(service='kimi', model='kimi-k3')
+        implementation = dict(provider='official_api', service='deepseek', model='deepseek-flash')
+        decoy = dict(service='qwen', model='qwen4-max')
+        secret = store.paths['secrets']
+        atomic(secret, b'{"kimi":{"value":"fixture-only"}}')
+        read_bytes = Path.read_bytes
+
+        def read_config_only(path):
+            if path == secret:
+                self.fail('read credentials via read_bytes')
+            return read_bytes(path)
+
+        for channel, claude, mode in (
+            ('official_api', {'official_review': review}, 'rules'),
+            ('codex', {'implementation': implementation}, 'rules'),
+            ('codex', {'implementation': implementation}, 'solo'),
+        ):
+            atomic(store.paths['ai'], json.dumps({'review': {'channels': [channel]},
+                   'claude_relay': claude, 'codex_relay': {'official_review': decoy},
+                   'relay': {'default_mode': mode}}).encode())
+            with patch.object(Path, 'read_text', side_effect=AssertionError('read credentials via read_text')), \
+                 patch.object(Path, 'read_bytes', read_config_only), \
+                 patch.object(store, 'credential_status', side_effect=AssertionError('looked up credentials')), \
+                 patch('checks.run', side_effect=AssertionError('launched CLI')):
+                self.assertIsNone(checks.official_review(store.read()['values']))
+                for check in (checks.local, checks.real):
+                    with self.subTest(channel=channel, mode=mode, check=check.__name__):
+                        with self.assertRaisesRegex(checks.CheckError, 'App 检测待二期'):
+                            check(store, ROOT)
+
     def test_agy_local_bin_discovery(self):
         local = self.root / '.local/bin/agy'
         local.parent.mkdir(parents=True)

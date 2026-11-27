@@ -71,6 +71,10 @@ Claude 主模型的「双方案规划」提供 `enable` / `disable` 下拉选项
 
 Claude 主模型选 Codex 评审服务且回退含 Qwen 时，如 Responses 地址为空，可先切到 API 评审服务补填，再切回 Codex 保存。
 
+Claude 主模型的官方路由目前在 `~/.config/ai-anti/config.json` 中手动设置。评审在 `review.channels` 中加入
+`official_api`，并在 `claude_relay.official_review` 指定 `service` 和 `model`。实施在 `claude_relay.implementation` 中指定
+`provider: "official_api"`、`service` 和 `model`。App 后端读取并保留这些设置，选项界面与 App 检测待二期。
+
 旧 API 通道沿用 Claude 与 Codex 共享的服务、模型和凭证配置，两种协议地址独立。Codex 中新选的官方评审由 `codex_relay.review_channel=official_api` 和 `codex_relay.official_review={service,model}` 记录。其模型选择独立于共享 API 和实施。切换执行模型会保留已存密钥。千问新草稿预填官方两种协议地址，自定义留空。取消放弃全部服务与主导工具草稿，保存失败保留草稿，保存仅影响下次调用。菜单栏下拉显示当前配置（主模型、评审服务、实施服务、协作模式各一行）、设置与退出，读取或保存出错时另显示一行错误；具体设置在设置窗口中修改，不保存空地址。
 
 认证动作默认为保留；更换后输入非空新密钥，空输入仍保留；清除须显式选择并保存。密钥按服务写入 secrets.json 的 model_services.token_plan.value / model_services.custom_api.value，0600受限明文。清除删除该服务应用管理槽的值、清空其凭证路径并切换为独立键，防止外部旧密钥复活；不删除外部文件，也不删除 legacy tokenplan.value。首次加载只查文件 stat，不读取密钥正文，因此“发现凭证文件”不表示已配置或已登录。动作通过独立 secret_actions 请求传递，不写入公共 values、argv 或日志。

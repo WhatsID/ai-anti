@@ -116,6 +116,36 @@ class DirectImplementation(unittest.TestCase):
         with self.assertRaises(ConfigError):
             self.run_entry(relay='agy', provider=None, model='kimi-k3')
 
+    def test_claude_official_prepares_all_six_direct_models(self):
+        for model, (service, host, path) in ROUTES.items():
+            with self.subTest(service=service, model=model):
+                self.config.write_text(json.dumps({
+                    'claude_relay': {'implementation': dict(provider='official_api', service=service, model=model)},
+                    'codex_relay': {'implementation_provider': 'invalid-decoy'},
+                }))
+                explicit = dict(provider='custom_api', model=model) if model == 'kimi-k3' else dict(provider=None, model=None)
+                result = self.run_entry(relay='claude', prepare_only=True, **explicit)
+                self.assertEqual(result['status'], 'prepared')
+                self.assertEqual((result['relay'], result['service'], result['requested_model']),
+                                 ('claude', service, model))
+                self.assertEqual(result['endpoint'], 'https://' + host + path)
+                self.assertEqual(result['wire_api'], 'chat_completions')
+                self.assertEqual(result['paths'], ['src/a.txt', 'src/b Café.txt'])
+                self.assertFalse(result['completed'])
+                self.assertFalse(self.requests)
+
+    def test_claude_official_direct_requires_files_and_detached_linked_worktree(self):
+        self.config.write_text(json.dumps({'claude_relay': {'implementation': {
+            'provider': 'official_api', 'service': 'kimi', 'model': 'kimi-k3',
+        }}}))
+        with self.assertRaisesRegex(ConfigError, 'at least one --file'):
+            self.run_entry(relay='claude', provider=None, model=None, prepare_only=True, file=None)
+        result = self.run_entry(relay='claude', provider=None, model=None, prepare_only=True,
+                                workspace=self.root / 'repo')
+        self.assertEqual((result['status'], result['failure_stage'], result['error_kind']),
+                         ('failed', 'preflight', 'invalid_or_busy_workspace_or_input'))
+        self.assertFalse(self.requests)
+
     def connect(self, host, timeout):
         test = self
 

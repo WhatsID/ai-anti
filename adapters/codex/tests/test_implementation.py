@@ -110,6 +110,57 @@ class ImplementationTests(unittest.TestCase):
         self.assertEqual(run.returncode, 2, run.stderr)
         self.assertFalse((self.root / 'wrong').exists())
 
+    def claude_prepare(self, workspace, name, *flags):
+        return subprocess.run([sys.executable, implementation.__file__, '--relay', 'claude',
+                               '--workspace', str(workspace), '--config', str(self.path),
+                               '--prompt', str(self.prompt), '--out', str(self.root / name),
+                               '--prepare-only', *flags], stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=10)
+
+    def test_claude_official_token_plan_prepares_all_five_models(self):
+        linked = self.agy_token_plan_fixture()
+        self.config['codex_relay']['token_plan_implementation_model'] = 'invalid-decoy'
+        for model in ('glm-5.3', 'qwen4-max', 'qwen3.8-max', 'deepseek-v4-pro', 'deepseek-v4.1-flash'):
+            with self.subTest(model=model):
+                self.config['claude_relay'] = {'implementation': {
+                    'provider': 'official_api', 'service': 'token_plan', 'model': model,
+                }}
+                self.path.write_text(json.dumps(self.config))
+                flags = ('--provider', 'token_plan', '--model', model) if model == 'glm-5.3' else ()
+                run = self.claude_prepare(linked, model, *flags)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                status = json.loads((self.root / model / 'status.json').read_text())
+                self.assertEqual(status, json.loads((self.root / model / 'manifest.json').read_text()))
+                self.assertEqual((status['provider'], status['service'], status['relay'], status['requested_model']),
+                                 ('token_plan', 'token_plan', 'claude', model))
+                self.assertEqual((status['status'], status['model_evidence']), ('prepared', 'requested_only'))
+                self.assertFalse(status['completed'])
+                self.assertIsNone(status['actual_model'])
+
+    def test_claude_official_implementation_rejects_overrides_and_main_tree(self):
+        linked = self.agy_token_plan_fixture()
+        token = dict(provider='official_api', service='token_plan', model='qwen4-max')
+        kimi = dict(provider='official_api', service='kimi', model='kimi-k3')
+        codex = dict(provider='codex', model='gpt-6.2-sol')
+        for index, (selection, workspace, flags, message) in enumerate((
+            (token, self.workspace, (), 'linked Git worktree'),
+            (None, linked, (), 'claude_relay.implementation must be configured'),
+            (None, linked, ('--provider', 'custom_api', '--model', 'kimi-k3'), 'claude_relay.implementation must be configured'),
+            (codex, linked, (), 'codex_implement.py --relay claude'),
+            (token, linked, ('--provider', 'codex'), 'codex_implement.py --relay claude'),
+            (token, linked, ('--provider', 'qoder'), 'supports only token_plan or custom_api'),
+            (kimi, linked, ('--model', 'kimi-k3.1-pro'), '--model must match claude_relay.implementation'),
+            (token, linked, ('--provider', 'custom_api'), '--provider must match claude_relay.implementation'),
+        )):
+            with self.subTest(selection=selection, workspace=workspace, flags=flags):
+                self.config['claude_relay'] = {'implementation': selection} if selection is not None else {}
+                self.path.write_text(json.dumps(self.config))
+                name = f'claude-rejected-{index}'
+                run = self.claude_prepare(workspace, name, *flags)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn(message, run.stderr)
+                self.assertFalse((self.root / name).exists())
+
     def test_agy_token_plan_requires_linked_worktree_root_and_valid_head(self):
         linked = self.agy_token_plan_fixture()
         admin = Path(self.git(linked, 'rev-parse', '--absolute-git-dir'))

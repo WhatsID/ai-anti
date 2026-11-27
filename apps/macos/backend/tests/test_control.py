@@ -478,6 +478,70 @@ class StoreTests(unittest.TestCase):
         with self.assertRaisesRegex(StoreError, 'provider'):
             self.snapshot()
 
+    def test_claude_official_routes_survive_unrelated_swift_save_and_agent_switch(self):
+        channels = ['official_api', 'codex', 'same-family']
+        review = dict(service='kimi', model='kimi-k3')
+        implementation = dict(provider='official_api', service='token_plan', model='qwen4-max')
+        claude = dict(official_review=review, implementation=implementation, future={'a': 1},
+                      qwen_executor='codex')
+        codex_review = dict(service='deepseek', model='deepseek-v4-pro')
+        self.write('ai', {'review': {'channels': channels}, 'claude_relay': claude,
+                          'codex_relay': {'official_review': codex_review}})
+        snapshot = self.snapshot()
+        self.assertEqual(snapshot['values']['channel'], 'official_api')
+        self.assertEqual(snapshot['values']['claude_official_review'], review)
+        self.assertEqual(snapshot['values']['official_review'], codex_review)
+        self.assertEqual(snapshot['values']['claude_implementation_provider'], 'official_api')
+        self.assertEqual(snapshot['values']['claude_implementation_model'], '')
+        omitted = {*agy_relay.CHANGE_KEYS, 'claude_official_review', 'dual_plan_enabled', 'agy_dual_plan_enabled'}
+        swift = {key: value for key, value in snapshot['values'].items() if key not in omitted}
+        swift.update(mode='force', host_updates={})
+        saved = self.store.save(swift, snapshot['fingerprints'], secret_actions={})
+        self.assertEqual(saved['values']['mode'], 'force')
+        config = json.loads(self.store.raw('ai'))
+        self.assertEqual(config['claude_relay'], claude)
+        self.assertEqual(config['review']['channels'], channels)
+        self.save(claude_implementation_provider='claude-agent')
+        config = json.loads(self.store.raw('ai'))
+        self.assertEqual(config['claude_relay'], {key: value for key, value in claude.items() if key != 'implementation'})
+        self.save(channel='codex', host_updates={'claude': {'channel': 'codex'}})
+        self.assertEqual(json.loads(self.store.raw('ai'))['review']['channels'],
+                         ['codex', 'official_api', 'same-family'])
+
+    def test_claude_official_read_allows_missing_review_and_save_rejects_switching_into_official(self):
+        for relay in ({}, {'official_review': None}):
+            self.write('ai', {'review': {'channels': ['official_api']}, 'claude_relay': relay})
+            self.assertIsNone(self.snapshot()['values']['claude_official_review'])
+        self.write('ai', {'claude_relay': {'implementation': {'provider': 'codex', 'model': 'gpt-6.2-sol'}}})
+        before = self.store.raw('ai')
+        with self.assertRaisesRegex(StoreError, 'official_api'):
+            self.save(claude_implementation_provider='official_api')
+        with self.assertRaises(StoreError):
+            self.save(channel='official_api', host_updates={'claude': {'channel': 'official_api'}})
+        self.assertEqual(self.store.raw('ai'), before)
+
+    def test_claude_official_rejects_damaged_read_and_restore(self):
+        original = self.save(mode='force')
+        before = self.store.raw('ai')
+        backup = self.store.desktop / 'last-save.json'
+        record = json.loads(backup.read_text())
+        for key, value in (
+            ('official_review', {'service': 'kimi', 'model': 'qwen4-max'}),
+            ('official_review', {'service': 'kimi', 'model': 'kimi-k3', 'extra': True}),
+            ('implementation', {'provider': 'official_api', 'service': 'kimi', 'model': 'qwen4-max'}),
+        ):
+            with self.subTest(key=key, value=value):
+                config = {'claude_relay': {key: value}}
+                record['before']['ai'] = json.dumps(config).encode().hex()
+                backup.write_text(json.dumps(record))
+                with self.assertRaisesRegex(StoreError, 'claude_relay\\.' + key):
+                    self.store.restore(original['fingerprints'])
+                self.assertEqual(self.store.raw('ai'), before)
+                self.write('ai', config)
+                with self.assertRaisesRegex(StoreError, 'claude_relay\\.' + key):
+                    self.snapshot()
+                self.write('ai', before)
+
     def test_claude_route_rejects_invalid_drafts(self):
         for fields in (
             {'claude_implementation_provider': 'bad'},

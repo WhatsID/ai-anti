@@ -136,12 +136,25 @@ def claude_implementation(data):
     value = lookup(data, key)
     if value is None:
         return None
-    if not isinstance(value, dict) or value.get('provider') != 'codex':
-        raise ConfigError('ai-anti config: ' + key + ' must be an object with provider codex')
+    if not isinstance(value, dict) or value.get('provider') not in ('codex', 'official_api'):
+        raise ConfigError('ai-anti config: ' + key + ' must be an object with provider codex, official_api')
+    if value['provider'] == 'official_api':
+        return _relay_routes().parse_official_implementation(value, 'claude_relay', ConfigError)
     model = value.get('model')
     if not isinstance(model, str) or not model or any(c.isspace() for c in model):
         raise ConfigError('ai-anti config: ' + key + '.model must be a non-empty string without whitespace')
     return {'provider': 'codex', 'model': model, 'effort': _codex_effort(data, key + '.effort')}
+
+
+def claude_official_review(data):
+    """Return the configured Claude-led official reviewer, if any."""
+    key = 'claude_relay.official_review'
+    value = lookup(data, key)
+    if value is None:
+        return None
+    from token_plan_transport import service_contract
+    services = service_contract()
+    return services.selection(value, services.REVIEW_MODELS, key, ConfigError)
 
 
 def _agy_object(value, key, allowed):
@@ -158,13 +171,13 @@ def _agy_object(value, key, allowed):
 
 def _relay_routes():
     if not (BACKEND / 'relay_routes.py').is_file():
-        raise ConfigError('agy_relay requires apps/macos/backend/relay_routes.py in the ai-anti checkout')
+        raise ConfigError('relay route validation requires apps/macos/backend/relay_routes.py in the ai-anti checkout')
     if str(BACKEND) not in sys.path:
         sys.path.insert(0, str(BACKEND))
     try:
         import relay_routes
     except ImportError as exc:
-        raise ConfigError('agy_relay requires the complete ai-anti source checkout') from exc
+        raise ConfigError('relay route validation requires the complete ai-anti source checkout') from exc
     return relay_routes
 
 

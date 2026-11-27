@@ -111,3 +111,9 @@ adapters/codex/tests/test_implementation_direct.py:qwen3.8-max
 adapters/codex/tests/test_implementation_direct.py:fixture@example.invalid
 apps/macos/backend/model_services.py:Token Plan 凭证需要对应协议的官方 HTTPS 端点
 apps/macos/backend/tests/test_official_routes.py:qwen3.8-max
+
+# Claude 官方路由（2026-11-27）：测试夹具占位邮箱与共享模型目录断言、阶段 B 待办中的公开模型 ID
+adapters/codex/tests/test_review_channels.py:fixture@example.invalid
+adapters/codex/tests/test_review_channels.py:qwen3.8-max
+tests/test_desktop_contract.py:qwen3.8-max
+docs/FEATURE_TODOS.md:qwen3.8-max

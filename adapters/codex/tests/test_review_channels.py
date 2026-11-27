@@ -1,6 +1,9 @@
 """Offline credential-key contract: no real HOME or CLI invocation."""
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -62,3 +65,141 @@ class CredentialKeys(unittest.TestCase):
         self.assertEqual(env['ANTHROPIC_API_KEY'],'local-only')
         self.assertNotIn('OPENAI_API_KEY',env);self.assertNotIn('AI_ANTI_QWEN_TOKEN',env);self.assertNotIn('ANTHROPIC_AUTH_TOKEN',env)
         self.assertIn('127.0.0.1',env['NO_PROXY'])
+
+
+class ClaudeOfficialReview(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        self.repo = self.root / 'repo'
+        self.repo.mkdir()
+        self.git(self.repo, 'init', '-q')
+        (self.repo / 'source.txt').write_text('fixture baseline\n')
+        self.git(self.repo, 'add', 'source.txt')
+        self.git(self.repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                 '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
+        home = self.root / 'home'
+        self.config = home / '.config/ai-anti/config.json'
+        self.config.parent.mkdir(parents=True)
+        bin_dir = self.root / 'bin'
+        bin_dir.mkdir()
+        fake = bin_dir / 'codex'
+        shutil.copyfile(Path(__file__).with_name('fake_codex.py'), fake)
+        fake.chmod(0o700)
+        self.env = dict(HOME=str(home), CODEX_HOME=str(home / '.codex'),
+                        PATH=os.pathsep.join((str(bin_dir), str(Path(sys.executable).parent), '/usr/bin', '/bin')),
+                        TMPDIR=str(self.root), PYTHONDONTWRITEBYTECODE='1')
+
+    def git(self, repo, *args):
+        return subprocess.run(['/usr/bin/git', '-C', str(repo), *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def write_config(self, **fields):
+        self.config.write_text(json.dumps({
+            'claude_relay': fields,
+            'codex_relay': {'official_review': {'service': 'kimi', 'model': 'kimi-k3.1-pro'}},
+            'plugins': {'qwen': {'model': 'not-the-reviewer',
+                                 'responses_base_url': 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1'}},
+        }))
+
+    def run_review(self, name, *flags, mode='diff', repo=None):
+        out = self.root / name
+        entry = Path(__file__).resolve().parents[1] / 'skills/claude-review/scripts/review.py'
+        result = subprocess.run([sys.executable, str(entry), mode, '--relay', 'claude',
+                                 '--repo', str(repo or self.repo), '--files', 'source.txt',
+                                 '--scale', 'offline fixture', '--out', str(out), *flags],
+                                env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
+                                text=True, timeout=20)
+        return result, out
+
+    def assert_receipts(self, out, service, model, status):
+        records = [json.loads((out / name).read_text()) for name in ('manifest.json', 'status.json')]
+        for record in records:
+            expected = dict(relay='claude', service=service, requested_model=model, status=status,
+                            material_transport='material_ids', model_evidence='requested_only', actual_model=None)
+            self.assertEqual({key: record[key] for key in expected}, expected)
+        self.assertIs(records[1]['completed'], status == 'completed')
+        return records[0]
+
+    def test_claude_official_prepares_all_eight_models(self):
+        for index, (service, model) in enumerate((
+            ('token_plan', 'qwen4-max'), ('token_plan', 'qwen3.8-max'),
+            ('token_plan', 'deepseek-v4-pro'), ('token_plan', 'glm-5.3'),
+            ('qwen', 'qwen4-max'), ('kimi', 'kimi-k3.1-pro'), ('kimi', 'kimi-k3'),
+            ('deepseek', 'deepseek-v4-pro'),
+        )):
+            with self.subTest(service=service, model=model):
+                self.write_config(official_review=dict(service=service, model=model))
+                if (service, model) == ('kimi', 'kimi-k3.1-pro'):
+                    config = json.loads(self.config.read_text())
+                    config['codex_relay']['official_review']['model'] = 'kimi-k3'
+                    self.config.write_text(json.dumps(config))
+                result, out = self.run_review(f'prepare-{index}', '--channel', 'official_api', '--prepare-only')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_receipts(out, service, model, 'prepared')
+
+    def test_claude_official_rejects_invalid_config_and_overrides(self):
+        selected = dict(service='kimi', model='kimi-k3')
+        for index, (fields, flags, message) in enumerate((
+            ({}, (), 'claude_relay.official_review is not configured'),
+            (dict(official_review=None), (), 'claude_relay.official_review is not configured'),
+            (dict(official_review='kimi'), (), 'claude_relay.official_review'),
+            (dict(official_review=dict(selected, service='deepseek')), (), 'claude_relay.official_review'),
+            (dict(official_review=dict(selected, extra=True)), (), 'claude_relay.official_review'),
+            (dict(official_review=selected), ('--model', 'kimi-k3'), 'uses the configured model'),
+            (dict(official_review=selected), ('--qwen-executor', 'claude'), 'uses the configured model'),
+            (dict(official_review=selected), ('--responses-base-url', 'https://fixture.invalid'), 'uses the configured model'),
+            (dict(official_review=selected), ('--channel', 'qwen'), 'requires --channel official_api'),
+        )):
+            with self.subTest(fields=fields, flags=flags):
+                self.write_config(**fields)
+                result, out = self.run_review(f'reject-{index}', '--prepare-only', *flags)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(out.exists())
+
+    def test_claude_official_fake_cli_plan_and_candidate_diff_receipts(self):
+        self.write_config(official_review=dict(service='kimi', model='kimi-k3'))
+        self.config.with_name('secrets.json').write_text('{"kimi":{"value":"OFFLINE_FAKE_TOKEN"}}')
+        plan = self.root / 'task.md'
+        plan.write_text('Proposed fixture change: return 0.\n')
+        plan.with_name('task.request.md').write_text('Return None when no match exists.\n')
+        linked = self.root / 'candidate'
+        self.git(self.repo, 'worktree', 'add', '-q', '--detach', str(linked))
+        (linked / 'source.txt').write_text('fixture candidate change\n')
+        head = self.git(linked, 'rev-parse', 'HEAD')
+        for mode, repo, flags, stages in (
+            ('plan', self.repo, ('--plan', str(plan)), {'inventory', 'review'}),
+            ('diff', linked, (), {'review'}),
+        ):
+            with self.subTest(mode=mode):
+                result, out = self.run_review(mode, '--channel', 'official_api', *flags, mode=mode, repo=repo)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                manifest = self.assert_receipts(out, 'kimi', 'kimi-k3', 'completed')
+                self.assertEqual((manifest['repo'], manifest['head']), (str(repo), head))
+                self.assertEqual([file['path'] for file in manifest['selected']], ['source.txt'])
+                self.assertEqual(set(manifest['stages']), stages)
+                for stage in stages:
+                    self.assertEqual(manifest['stages'][stage]['requested_effort'], 'medium')
+                    registry = manifest['material_registries'][stage]['materials']
+                    events = [json.loads(line) for line in (out / f'logs/{stage}.jsonl').read_text().splitlines()]
+                    read_ids = {e['item']['arguments']['id'] for e in events
+                                if e['type'] == 'item.completed' and e['item']['type'] == 'mcp_tool_call'}
+                    self.assertEqual(read_ids, set(registry))
+                if mode == 'plan':
+                    self.assertIn('request.md', manifest['sources']['inventory'])
+                    self.assertTrue({'request.md', 'plan.md'} <= manifest['sources']['review'].keys())
+                else:
+                    snapshot = out / 'materials/review'
+                    sources = manifest['sources']['review']
+
+                    def material(name):
+                        return ''.join((snapshot / block['path']).read_text() for block in sources[name]['blocks'])
+
+                    scope = [json.loads(line) for line in material('scope-changes.jsonl').splitlines()]
+                    self.assertEqual([item['path'] for item in scope], ['source.txt'])
+                    self.assertEqual(scope, manifest['changes'])
+                    patch, = (name for name in sources if name.startswith('diff/') and name.endswith('.patch'))
+                    self.assertIn('+fixture candidate change', material(patch))
+                self.assertIn('FAKE REPORT 中文评审', (out / 'report.md').read_text())

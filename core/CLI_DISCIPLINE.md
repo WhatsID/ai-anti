@@ -16,7 +16,7 @@
 本纪律约束接力流程里所有对外部非交互 CLI 的调用：评审通道（`codex exec --sandbox
 read-only`、`claude -p`）、容灾实施通道（`codex exec --sandbox workspace-write`），
 以及将来新增的同形态通道。命令模板位于
-`adapters/claude-code/commands/`（`codex-review.md`、`codex-implement.md`）与评审插件
+`adapters/claude-code/commands/`（`codex-review.md`、`codex-implement.md`、`official-review.md`）与评审插件
 `plugins/qwen/commands/qwen-review.md`，它们只写「照本条执行」，不复制四条正文——复制正是 2026-08-11
 二次发作的成因。
 

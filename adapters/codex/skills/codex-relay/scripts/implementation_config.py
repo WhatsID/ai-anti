@@ -11,7 +11,7 @@ sys.path.insert(0, str(REVIEW))
 sys.path.insert(0, str(BACKEND))
 import model_services
 import implementation_models
-from ai_anti_config import ConfigError, agy_implementation, lookup
+from ai_anti_config import ConfigError, agy_implementation, claude_implementation, lookup
 from review_channels import resolve_token_plan
 
 MODEL = 'glm-5.3'
@@ -42,40 +42,49 @@ def model(value, optional=False):
     return value
 
 
-def resolve_agy(config, workspace, explicit_provider, explicit_model):
+def resolve_host(config, workspace, explicit_provider, explicit_model, relay):
     from token_plan_transport import contract
     contract(config, workspace)
+    host = 'AGY' if relay == 'agy' else 'Claude'
+    key = relay + '_relay.implementation'
+    native = f'{host} Codex implementation requires codex_implement.py --relay {relay}'
     if explicit_provider == 'codex':
-        raise ConfigError('AGY Codex implementation requires codex_implement.py --relay agy')
+        raise ConfigError(native)
     if explicit_provider not in (None, 'token_plan', 'custom_api'):
-        raise ConfigError('AGY implementation.py supports only token_plan or custom_api')
-    if explicit_provider == 'custom_api':
-        return dict(direct_route(explicit_model), relay='agy')
+        raise ConfigError(f'{host} implementation.py supports only token_plan or custom_api')
+    if relay == 'agy' and explicit_provider == 'custom_api':
+        return dict(direct_route(explicit_model), relay=relay)
     service = 'token_plan'
     chosen = explicit_model
-    if explicit_provider is None:
-        selected = agy_implementation(config)
+    if relay == 'claude' or explicit_provider is None:
+        selected = claude_implementation(config) if relay == 'claude' else agy_implementation(config)
         if selected is None:
-            raise ConfigError('agy_relay.implementation must be configured')
+            raise ConfigError(key + ' must be configured')
         if selected['provider'] == 'codex':
-            raise ConfigError('AGY Codex implementation requires codex_implement.py --relay agy')
+            raise ConfigError(native)
         service = selected['service']
+        if relay == 'claude':
+            expected_provider = 'token_plan' if service == 'token_plan' else 'custom_api'
+            if explicit_provider not in (None, expected_provider):
+                raise ConfigError('--provider must match ' + key)
+            if explicit_model not in (None, selected['model']):
+                raise ConfigError('--model must match ' + key)
         if chosen is None:
             chosen = selected['model']
     if service != 'token_plan':
-        return dict(direct_route(chosen, expected_service=service), relay='agy')
+        return dict(direct_route(chosen, expected_service=service), relay=relay)
     try:
         chosen = implementation_models.parse(chosen)
     except ValueError as exc:
         raise ConfigError(str(exc)) from exc
     route = resolve_token_plan(config, chosen, Path(workspace))
-    return dict(route, provider='token_plan', service='token_plan', relay='agy')
+    return dict(route, provider='token_plan', service='token_plan', relay=relay)
 
 
 def resolve(config, workspace, explicit_provider=None, explicit_model=None, *, relay='codex'):
     """Overrides are one coherent provider/model pair; never consult active_api for GLM."""
-    if relay == 'agy':
-        return resolve_agy(config, workspace, explicit_provider, explicit_model)
+    if relay in ('agy', 'claude'):
+        return resolve_host(config, workspace, explicit_provider, explicit_model, relay)
     if explicit_provider == 'custom_api':
         return direct_route(explicit_model)
     from token_plan_transport import contract

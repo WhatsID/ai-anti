@@ -110,7 +110,7 @@ def run(args):
     config = load(args.config)
     relay = getattr(args, 'relay', 'codex')
     route = resolve(config, workspace, args.provider, args.model, relay=relay)
-    if relay == 'agy' and route['provider'] == 'token_plan':
+    if relay in ('agy', 'claude') and route['provider'] == 'token_plan':
         require_linked_worktree(workspace)
     limits = review_limits(config, args.timeout, args.idle_timeout)
     files = getattr(args, 'file', None)
@@ -216,7 +216,7 @@ def main():
     parser.add_argument('--prompt', required=True, type=Path)
     parser.add_argument('--out', required=True, type=Path)
     parser.add_argument('--config', type=Path)
-    parser.add_argument('--relay', choices=('codex', 'agy'), default='codex')
+    parser.add_argument('--relay', choices=('codex', 'agy', 'claude'), default='codex')
     parser.add_argument('--provider', choices=('codex', 'token_plan', 'qoder', 'custom_api'))
     parser.add_argument('--model')
     parser.add_argument('--file', action='append', help='authorized workspace-relative text path for custom_api')

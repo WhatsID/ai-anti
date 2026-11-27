@@ -120,9 +120,16 @@ def claude_implementation(ai):
     value = lookup(ai, 'claude_relay.implementation')
     if value is None:
         return 'claude-agent', ''
-    if not isinstance(value, dict) or value.get('provider') != 'codex':
-        raise StoreError('claude_relay.implementation 必须为 provider=codex 的对象')
+    if not isinstance(value, dict) or value.get('provider') not in ('codex', services.OFFICIAL_CHANNEL):
+        raise StoreError('claude_relay.implementation 必须为对象，provider 合法值：codex, official_api')
+    if value['provider'] == services.OFFICIAL_CHANNEL:
+        relay_routes.parse_official_implementation(value, 'claude_relay', StoreError)
+        return services.OFFICIAL_CHANNEL, ''
     return 'codex', model(value.get('model'))
+
+def claude_official_review(ai):
+    key = 'claude_relay.official_review'
+    return services.selection(lookup(ai, key), services.REVIEW_MODELS, key, StoreError)
 
 def claude_qwen_executor(ai):
     new_key = 'claude_relay.qwen_executor'
@@ -271,6 +278,7 @@ class Store:
         official, direct = codex_services(relay)
         values = dict(host=host, primary_model=primary, claude_model=claude.get('model', ''), codex_model=codex.get('model', ''),
                       channel=channel, official_review=official, direct_implementation=direct,
+                      claude_official_review=claude_official_review(ai),
                       reviewer_model=review.get('codex_model', ''), qwen_model=qwen.get('model', ''),
                       token_plan_implementation_model=token_plan_model(relay.get('token_plan_implementation_model')), secondary_model=relay.get('secondary_model') or '', implementation_provider=implementation_provider(relay.get('implementation_provider')), mode=mode_value, base_url=qwen.get('base_url', ''),
                       responses_base_url=qwen.get('responses_base_url', ''), qwen_executor=relay.get('qwen_executor', 'claude'),
@@ -311,9 +319,7 @@ class Store:
         for key in ('primary_model', 'claude_model', 'codex_model', 'reviewer_model', 'qwen_model', 'secondary_model', 'base_url'):
             if not isinstance(values[key], str):
                 raise StoreError('配置字段类型无效：' + key)
-        supported = ('claude', 'codex', 'qwen', 'qoder', 'same-family')
-        if host in ('codex', 'agy'):
-            supported += (services.OFFICIAL_CHANNEL,)
+        supported = ('claude', 'codex', 'qwen', 'qoder', 'same-family', services.OFFICIAL_CHANNEL)
         if values['channel'] not in supported:
             raise StoreError('评审通道配置无效')
         paths = values['credential_paths']
@@ -445,6 +451,7 @@ class Store:
         accounts.normalize(ai.get('token_plan_accounts'), self.credential_path, StoreError)
         review, relay, qwen = section(ai, 'review'), section(ai, 'codex_relay'), section(section(ai, 'plugins'), 'qwen')
         codex_services(relay)  # Validate stored selections before applying a changed draft.
+        claude_official_review(ai)
         for key in ('official_review', 'direct_implementation'):
             if key in values:
                 if values[key] is None:
@@ -471,9 +478,12 @@ class Store:
         executor_for('claude', values, ai)
         stored_provider, stored_model = claude_implementation(ai)
         claude_provider = values.get('claude_implementation_provider', stored_provider)
-        if claude_provider not in ('claude-agent', 'codex'):
-            raise StoreError('Claude 实施服务无效；合法值：claude-agent/codex')
-        if claude_provider == 'codex':
+        if claude_provider not in ('claude-agent', 'codex', services.OFFICIAL_CHANNEL):
+            raise StoreError('Claude 实施服务无效；合法值：claude-agent/codex/official_api')
+        if claude_provider == services.OFFICIAL_CHANNEL:
+            if stored_provider != services.OFFICIAL_CHANNEL:
+                raise StoreError('请在用户配置中设置 Claude official_api 实施的 service 和 model')
+        elif claude_provider == 'codex':
             chosen_model = model(values.get('claude_implementation_model', stored_model))
             if stored_provider != 'codex':
                 if ai.get('claude_relay') is None:
@@ -708,6 +718,7 @@ class Store:
             if restored_host not in HOSTS:
                 raise StoreError('恢复记录主模型无效；请先完成一次新保存以刷新恢复点')
             claude_implementation(restored_ai)
+            claude_official_review(restored_ai)
             claude_qwen_executor(restored_ai)
             accounts.normalize(restored_ai.get('token_plan_accounts'), self.credential_path, StoreError)
             restored_relay = section(restored_ai, 'codex_relay')

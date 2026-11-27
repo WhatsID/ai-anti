@@ -726,6 +726,33 @@ for event in [
             with self.subTest(bad=bad), self.assertRaisesRegex(StoreError, rf'agy_relay\.{bad} has unknown keys'):
                 desktop.parse(sample, StoreError)
 
+    def test_claude_official_implementation_matches_cli_validation(self):
+        from ai_anti_config import ConfigError, claude_implementation as cli_parse
+        from config_store import StoreError, claude_implementation as app_parse
+
+        for service, models in (
+            ('token_plan', ('glm-5.3', 'qwen4-max', 'qwen3.8-max', 'deepseek-v4-pro', 'deepseek-v4.1-flash')),
+            ('qwen', ('qwen4-max', 'qwen3.8-max')),
+            ('kimi', ('kimi-k3.1-pro', 'kimi-k3')),
+            ('deepseek', ('deepseek-v4-pro', 'deepseek-flash')),
+        ):
+            for model in models:
+                with self.subTest(service=service, model=model):
+                    selected = dict(provider='official_api', service=service, model=model)
+                    config = {'claude_relay': {'implementation': selected}}
+                    self.assertEqual(cli_parse(config), selected)
+                    self.assertEqual(app_parse(config), ('official_api', ''))
+        for route in (
+            dict(provider='official_api', service='qwen', model='kimi-k3'),
+            dict(provider='official_api', service='kimi', model='kimi-k3', effort='high'),
+        ):
+            with self.subTest(route=route):
+                config = {'claude_relay': {'implementation': route}}
+                with self.assertRaisesRegex(ConfigError, 'claude_relay.implementation'):
+                    cli_parse(config)
+                with self.assertRaisesRegex(StoreError, 'claude_relay.implementation'):
+                    app_parse(config)
+
     def test_agy_settings_view_and_package_contract(self):
         sources = ROOT / 'apps/macos/Sources/AIReviewBar'
         view = (sources / 'SettingsView.swift').read_text()

@@ -346,7 +346,7 @@ def validate_agy_review(store, values, *, check_accounts=True):
 
 
 def official_review(values):
-    if values.get('channel') != services.OFFICIAL_CHANNEL:
+    if values.get('channel') != services.OFFICIAL_CHANNEL or values.get('host') == 'claude':
         return None
     if values.get('host') == 'agy':
         route = values['agy_review_route']
@@ -394,9 +394,17 @@ def review_model(values):
     return official['model'] if official else values['qwen_model']
 
 
+def reject_claude_official_check(values):
+    if values['host'] == 'claude' and (
+            values['claude_implementation_provider'] == services.OFFICIAL_CHANNEL
+            or (values['mode'] != 'solo' and values['channel'] == services.OFFICIAL_CHANNEL)):
+        raise CheckError('Claude 主模型的官方评审/实施暂由 Claude Code 会话验证，App 检测待二期')
+
+
 def local(store, source=None):
     snapshot = store.read()
     v = snapshot['values']
+    reject_claude_official_check(v)
     if v['host'] == 'agy':
         return local_agy(store, snapshot, source)
     if v['channel'] == 'qoder' and v['host'] != 'codex': raise CheckError('Qoder 暂不支持 Claude 主模型')
@@ -527,6 +535,7 @@ def qoder_evidence(status, manifest):
 def real(store, source=None, timeout=None):
     snapshot = store.read()
     v = snapshot['values']
+    reject_claude_official_check(v)
     if v['channel'] == 'qoder' and v['host'] != 'codex': raise CheckError('Qoder 暂不支持 Claude 主模型')
     if v['mode'] == 'solo': raise CheckError('solo 模式停用交叉评审')
     agy = v['host'] == 'agy'

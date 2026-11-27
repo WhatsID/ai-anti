@@ -75,6 +75,11 @@ def parse_route(value, host_key, role, allowed_providers, error):
     return dict(provider=provider, model=model, **_efforts(value, key, role, error))
 
 
+def parse_official_implementation(value, host_key, error):
+    """Validate an official implementation selection shared by the CLI and App."""
+    return parse_route(value, host_key, 'implementation', ('codex', OFFICIAL_PROVIDER), error)
+
+
 def parse_codex_defaults(value, host_key, error):
     if value is None:
         return {}

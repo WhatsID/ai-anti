@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
-from ai_anti_config import ConfigError, agy_review, lookup
+from ai_anti_config import ConfigError, agy_review, claude_official_review, lookup
 
 CONFLICTS = ('ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL',
              'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY')
@@ -61,6 +61,14 @@ def resolve(config, channel, model, repo, families, executor=None, responses_url
             allow_official=True, relay='codex'):
     from token_plan_transport import contract
     contract(config, repo)
+    if relay == 'claude':
+        if channel not in (None, 'official_api'):
+            raise ConfigError('Claude review.py requires --channel official_api when a channel is specified')
+        selected = claude_official_review(config)
+        if selected is None:
+            raise ConfigError('claude_relay.official_review is not configured')
+        check_official_overrides(model, executor, responses_url)
+        return resolve_official_selection(config, selected, repo, relay=relay)
     if relay == 'agy':
         selected = agy_review(config)
         if selected['provider'] != 'official_api' or channel not in (None, 'official_api'):

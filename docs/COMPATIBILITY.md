@@ -698,3 +698,14 @@ Token Plan 实施入口（准入 Codex 0.160.0/0.163.0）共用 `implementation_
   2. 临时 Git 仓库调用生产 `codex_review.py plan`（`codex 0.169.1`、`gpt-6.2-astra`、`low`）完成合成方案评审，退出码 `0`、`completed=true`、`failed_command_count=0`、零 MCP 事件（保留 `code_mode_host` 供只读命令读取材料，禁用外部连接器，提示词用 `cat -- <路径>` 完整读 request）；
   3. 临时关联工作树调用生产 `codex_implement.py --relay agy`（`codex 0.169.1`、`gpt-6.2-sol`、`low`）完成合成实施，退出码 `0`、`completed=true`、`relay="agy"`，主树未改动。
 - AGY 新交互会话端到端模型遵循闭环待用户授权安装后验证。
+
+## 2026-11-27 Claude 主导的官方评审与实施
+
+- Claude Code 的 `/official-review` 按 `review.channels` 调用
+  `review.py --relay claude --channel official_api`，只使用 `claude_relay.official_review` 的服务与型号。
+  共享目录的 8 个评审组合使用 Codex CLI Responses，模型证据为 `requested_only`。
+- `claude_relay.implementation.provider = "official_api"` 使用
+  `implementation.py --relay claude`。5 个 Token Plan 型号走 Codex CLI Responses，6 个直连型号走
+  Chat Completions 并在成功时记录 `api_reported`。既有 CLI 版本及协议门禁继续生效。
+- macOS App 后端可读取并保留这些配置。Claude 官方路由的检测由后端拒绝，界面和检测支持留待二期。
+  Claude 原生会话的核心 18 项与可选第 19 项仍待验收。[模型路由验证](MODEL_ROUTE_VALIDATION.zh-CN.md)
