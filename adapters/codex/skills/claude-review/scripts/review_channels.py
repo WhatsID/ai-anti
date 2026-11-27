@@ -5,10 +5,11 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
-from ai_anti_config import ConfigError, agy_review, claude_official_review, lookup
+from ai_anti_config import ConfigError, _relay_routes, agy_review, claude_review_tier, lookup
 
 CONFLICTS = ('ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL',
              'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY')
+OFFICIAL_TIERS = ('official_api', 'qwen_token_plan')
 
 
 def single_line(value, key):
@@ -25,21 +26,27 @@ def resolve_token_plan(config, model, repo):
     return attach(config, route, repo, force=True)
 
 
-def resolve_official(config, repo, model, executor, responses_url):
+def resolve_official(config, repo, model, executor, responses_url, *, channel='official_api'):
     from token_plan_transport import service_contract
     services = service_contract()
-    selected = services.required_selection(lookup(config, 'codex_relay.official_review'),
-                                           services.REVIEW_MODELS, 'codex_relay.official_review', ConfigError)
-    check_official_overrides(model, executor, responses_url)
-    return resolve_official_selection(config, selected, repo)
+    if channel == services.QWEN_TOKEN_PLAN_CHANNEL:
+        key = 'codex_relay.qwen_token_plan_review'
+        selected = services.token_plan_selection(lookup(config, key), services.REVIEW_MODELS, key, ConfigError)
+        if selected is None:
+            raise ConfigError(key + ' is not configured')
+    else:
+        key = 'codex_relay.official_review'
+        selected = services.required_selection(lookup(config, key), services.REVIEW_MODELS, key, ConfigError)
+    check_official_overrides(model, executor, responses_url, channel)
+    return resolve_official_selection(config, selected, repo, route_channel=channel)
 
 
-def check_official_overrides(model, executor, responses_url):
+def check_official_overrides(model, executor, responses_url, channel):
     if model is not None or executor not in (None, 'codex') or responses_url is not None:
-        raise ConfigError('official_api uses the configured model, Codex executor and fixed Responses endpoint')
+        raise ConfigError(channel + ' uses the configured model, Codex executor and fixed Responses endpoint')
 
 
-def resolve_official_selection(config, selection, repo, *, relay=None):
+def resolve_official_selection(config, selection, repo, *, route_channel, relay=None):
     from token_plan_transport import service_contract
     service, requested = selection['service'], selection['model']
     if service == 'token_plan':
@@ -51,7 +58,8 @@ def resolve_official_selection(config, selection, repo, *, relay=None):
                      wire_api='responses', base_url=services.VENDOR_ENDPOINTS[service],
                      credential_paths=[Path(services.OWN_CREDENTIAL_PATH).expanduser()],
                      credential_key=service + '.value')
-    route['service'] = service
+    route.update(service=service, route_channel=route_channel,
+                 legacy_selection=route_channel == 'official_api' and service == 'token_plan')
     if relay is not None:
         route['relay'] = relay
     return route
@@ -62,29 +70,35 @@ def resolve(config, channel, model, repo, families, executor=None, responses_url
     from token_plan_transport import contract
     contract(config, repo)
     if relay == 'claude':
-        if channel not in (None, 'official_api'):
-            raise ConfigError('Claude review.py requires --channel official_api when a channel is specified')
-        selected = claude_official_review(config)
+        if channel not in (None, *OFFICIAL_TIERS):
+            raise ConfigError('Claude review.py requires --channel official_api or qwen_token_plan when specified')
+        tier = 'official_api' if channel is None else channel
+        selected = claude_review_tier(config, tier)
         if selected is None:
-            raise ConfigError('claude_relay.official_review is not configured')
-        check_official_overrides(model, executor, responses_url)
-        return resolve_official_selection(config, selected, repo, relay=relay)
+            field = 'official_review' if tier == 'official_api' else 'qwen_token_plan_review'
+            raise ConfigError('claude_relay.' + field + ' is not configured')
+        check_official_overrides(model, executor, responses_url, tier)
+        return resolve_official_selection(config, selected, repo, route_channel=tier, relay=relay)
     if relay == 'agy':
         selected = agy_review(config)
-        if selected['provider'] != 'official_api' or channel not in (None, 'official_api'):
-            raise ConfigError('AGY review.py requires agy_relay.review with provider official_api')
-        check_official_overrides(model, executor, responses_url)
-        return resolve_official_selection(config, selected, repo, relay=relay)
+        tier = selected['provider']
+        if tier not in OFFICIAL_TIERS:
+            raise ConfigError('AGY review.py requires agy_relay.review with provider official_api or qwen_token_plan')
+        if channel not in (None, tier):
+            raise ConfigError('AGY review.py requires --channel ' + tier + ' for the configured provider')
+        selected = dict(selected, service=_relay_routes().route_service(selected))
+        check_official_overrides(model, executor, responses_url, tier)
+        return resolve_official_selection(config, selected, repo, route_channel=tier, relay=relay)
     stored = lookup(config, 'codex_relay.review_channel') if channel is None else channel
-    if stored == 'official_api':
+    if stored in OFFICIAL_TIERS:
         if allow_official:
-            return resolve_official(config, repo, model, executor, responses_url)
+            return resolve_official(config, repo, model, executor, responses_url, channel=stored)
         if channel is not None:
-            raise ConfigError('official_api requires the Codex host')
+            raise ConfigError(stored + ' requires the Codex host')
         stored = 'qwen'  # Claude's shared diagnostic entry retains the legacy API route.
     channel = 'claude' if stored is None else stored
     if not isinstance(channel, str) or channel not in ('claude', 'qwen', 'qoder'):
-        raise ConfigError('codex_relay.review_channel must be claude, qwen, qoder or official_api')
+        raise ConfigError('codex_relay.review_channel must be claude, qwen, qoder, official_api or qwen_token_plan')
     if channel != 'qwen' and (executor is not None or responses_url is not None):
         raise ConfigError('executor/Responses overrides require Qwen Codex')
     if channel == 'claude':
@@ -146,7 +160,7 @@ def evidence(channel):
     value.update(executor=channel.get('executor', 'claude'), wire_api=channel.get('wire_api', 'anthropic'))
     if value['executor'] == 'codex':
         value.update(actual_model=None, model_evidence='requested_only')
-    for key in ('service', 'relay'):
+    for key in ('service', 'relay', 'route_channel', 'legacy_selection'):
         if key in channel:
             value[key] = channel[key]
     if channel.get('_transport') and 'token_plan_accounts' in channel:

@@ -25,7 +25,25 @@ DIRECT_MODELS = {
 }
 VENDOR_KEYS = tuple(service + '.value' for service in VENDOR_ENDPOINTS)
 OFFICIAL_CHANNEL = 'official_api'
+QWEN_TOKEN_PLAN_CHANNEL = 'qwen_token_plan'
 IMPLEMENTATION_PROVIDERS = ('codex', 'token_plan', 'qoder', 'custom_api')
+
+
+def token_plan_selection(value, models, field, error):
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != {'model'}:
+        raise error(field + ' 必须为仅含 model 的对象，服务端点和凭证槽固定')
+    if value['model'] not in models['token_plan']:
+        raise error(field + ' 服务与模型不匹配')
+    return dict(service='token_plan', model=value['model'])
+
+
+def review_tier_conflict(channels, official_selection, field, error):
+    if ({QWEN_TOKEN_PLAN_CHANNEL, OFFICIAL_CHANNEL}.issubset(channels)
+            and isinstance(official_selection, dict)
+            and official_selection.get('service') == 'token_plan'):
+        raise error(field + ' 配置冲突：qwen_token_plan 与 official_api 两档不能重复使用千问 Token Plan')
 
 
 def selection(value, models, field, error):

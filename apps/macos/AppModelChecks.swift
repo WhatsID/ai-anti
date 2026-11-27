@@ -39,6 +39,7 @@ import Combine
         checkDualPlanAndReviewAddress(snapshot)
         checkOfficialRoutes(snapshot)
         checkClaudeOfficialRoutes(snapshot)
+        checkQwenTokenPlanReadOnly(snapshot)
         try! checkClaudeLegacyAndMissingOfficialReview()
         checkAgyDualPlan(snapshot)
         checkAgyHost()
@@ -1220,6 +1221,66 @@ import Combine
         assert(menu["mode"] as? String == "solo" && menu["agy_dual_plan_enabled"] == nil)
         front.complete(.success(state))
         print("PASS: AppModel AGY dual-plan settings, summaries, and isolated save payloads")
+    }
+
+    @MainActor static func checkQwenTokenPlanReadOnly(_ snapshot: [String: Any]) {
+        let channel = "qwen_token_plan"
+        let agyReview = ["provider": channel, "model": "glm-5.3"]
+        let agyImplementation = ["provider": channel, "model": "deepseek-v4.1-flash"]
+        for (host, reviewModel) in [("claude", "qwen4-max"), ("codex", "qwen3.8-max"), ("agy", "glm-5.3")] {
+            let front = FakeClient()
+            let model = AppModel(foreground: front, background: FakeClient(), automatic: false)
+            var state = snapshot
+            var values = snapshot["values"] as! [String: Any]
+            values["host"] = host
+            values["channel"] = channel
+            values["claude_channel"] = channel
+            values["codex_channel"] = channel
+            values["qwen_model"] = "historical-plugin-model"
+            values["claude_qwen_token_plan_review"] = ["model": "qwen4-max"]
+            values["qwen_token_plan_review"] = ["model": "qwen3.8-max"]
+            values["claude_implementation_provider"] = channel
+            values["claude_official_implementation"] = ["service": "token_plan", "model": "deepseek-v4-pro"]
+            values["agy_relay"] = ["review": agyReview, "implementation": agyImplementation]
+            state["values"] = values
+            model.refresh(); front.complete(.success(state))
+
+            assert(model.reviewFamily == channel && model.reviewServiceSelection.wrappedValue == channel)
+            assert(model.draft.reviewModel == reviewModel)
+            assert(model.title.contains("已有配置：qwen_token_plan · " + reviewModel))
+            assert(model.draft.claudeImplementationService == channel)
+            assert(model.draft.claudeImplementationSelectedModel == "deepseek-v4-pro")
+            assert(model.draft.agyImplementationService == channel)
+            assert(model.draft.agyImplementationSelectedModel == "deepseek-v4.1-flash")
+            assert(model.draft.agyImplementationDescription(separator: " · ") == "已有配置：qwen_token_plan · deepseek-v4.1-flash")
+            if host != "codex" { assert(!model.draft.implementationModelEnabled) }
+
+            let original = model.draft
+            model.draft.reviewModel = "unexpected"
+            model.draft.claudeImplementationSelectedModel = "unexpected"
+            model.draft.agyImplementationSelectedModel = "unexpected"
+            assert(model.draft == original)
+            assert(model.draft.agyReviewRoutePayload == agyReview)
+            assert(model.draft.agyImplementationRoutePayload == agyImplementation)
+            model.draft.mode = "force"
+            model.save()
+            let saved = front.requests.last?["values"] as! [String: Any]
+            assert(saved["mode"] as? String == "force" && saved["qwen_model"] as? String == "historical-plugin-model")
+            assert(saved["claude_implementation_provider"] as? String == channel)
+            for key in ["agy_review_route", "agy_implementation_route", "claude_qwen_token_plan_review",
+                        "qwen_token_plan_review", "claude_official_implementation", "claude_implementation_model"] {
+                assert(saved[key] == nil)
+            }
+            front.complete(.success(state))
+            model.reviewServiceSelection.wrappedValue = ReviewService.directGroup
+            assert(model.draft.channel == ReviewService.officialChannel)
+            if host == "agy" {
+                model.draft.selectedImplementationService = "kimi"
+                assert(model.draft.agyReviewRoutePayload["provider"] == ReviewService.officialChannel)
+                assert(model.draft.agyImplementationRoutePayload["provider"] == ReviewService.officialChannel)
+            }
+        }
+        print("PASS: checkQwenTokenPlanReadOnly")
     }
 
     @MainActor static func checkOfficialRoutes(_ snapshot: [String: Any]) {

@@ -110,7 +110,7 @@ live; offline fixtures do not establish live success.
 
 ## Channel selection
 
-The Skill name remains `claude-review`. Select `--channel claude|qwen|qoder|official_api`; explicit CLI
+The Skill name remains `claude-review`. Select `--channel claude|qwen|qoder|qwen_token_plan|official_api`. Explicit CLI
 selection wins over `codex_relay.review_channel`, whose missing/null default is `claude`.
 `review.channels` only routes the Claude-led workflow. Invalid types or values fail closed.
 Qwen reuses `plugins.qwen.model`, `base_url`, and `credential_paths`; it requires a valid
@@ -176,16 +176,23 @@ routing. All channels use `review.timeout` / `review.idle_timeout` from the user
 The macOS Codex settings save `codex_relay.review_channel=official_api` and the
 `codex_relay.official_review` service/model pair. The formal plan and diff entry
 loads that selection by default. Pass `--channel qwen` explicitly to run the
-older Qwen profile. The official channel requires Codex and its fixed Responses
-endpoint. Use the settings or public configuration to change the selected model.
+older Qwen profile. To select the standalone subscription, set
+`codex_relay.review_channel=qwen_token_plan` and
+`codex_relay.qwen_token_plan_review={"model":"qwen4-max"}`. Each official tier
+reads its own selection and requires Codex and a fixed Responses endpoint.
+Claude-led plan and diff use `--relay claude --channel qwen_token_plan|official_api`
+with the matching fields under `claude_relay`. Distinct selections let Claude
+fall back from a spent subscription to a metered API.
 
 The official review models are Token Plan `qwen4-max`, `qwen3.8-max`,
 `deepseek-v4-pro`, `glm-5.3`; metered Qwen `qwen4-max`; Kimi `kimi-k3.1-pro`,
 `kimi-k3`; and DeepSeek `deepseek-v4-pro`. Token Plan uses the existing account
 profile and backup. Each metered vendor reads only its own `qwen.value`, `kimi.value`
 or `deepseek.value` from the user's `~/.config/ai-anti/secrets.json`. Prepare-only checks
-the route before any credential read. Responses evidence includes the selected service
-and requested model. Model status remains `requested_only`.
+the route before any credential read. Responses evidence includes the selected service,
+requested model and `route_channel`. The old `official_api` selection with
+`service: token_plan` stays on Token Plan and reports `legacy_selection: true`.
+Model status remains `requested_only`.
 
 
 ## Qwen Responses executor (explicit opt-in)

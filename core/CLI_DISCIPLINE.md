@@ -85,7 +85,7 @@ AGY 主导的方案评审使用 `adapters/agy/scripts/codex_review.py plan`。�
 和必要材料失败读取，命中门禁即作废。使用 `--prepare-only` 可单独检查材料与提示词。
 遵守 AGY 宿主联网和沙箱授权；CLI 参数不授予宿主权限。
 
-当评审配置选择 `official_api` 时，该入口委托 `review.py --relay agy`，通过 MCP 只读材料
+当评审配置选择 `qwen_token_plan` 或 `official_api` 时，该入口委托 `review.py --relay agy`，通过 MCP 只读材料
 注册表执行两阶段评审，必须给出非空 `--files`。材料包含全仓 `tracked-paths.txt` 和
 `git-status.txt`（含未跟踪文件名），调用前按接收方核对授权。日志记录固定服务和请求模型，
 模型证据为 `requested_only`。

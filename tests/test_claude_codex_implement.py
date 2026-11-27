@@ -218,6 +218,18 @@ class ClaudeCodexImplement(unittest.TestCase):
         self.assertFalse(self.out.exists())
         self.assertEqual(self.call_counts(), (0, 0))
 
+    def test_subscription_implementation_rejected_by_native_entry(self):
+        for relay in ('claude', 'agy'):
+            with self.subTest(relay=relay):
+                self.config.write_text(json.dumps({relay + '_relay': {'implementation': {
+                    'provider': 'qwen_token_plan', 'model': 'qwen4-max',
+                }}}))
+                result = self.invoke(relay=relay)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn('implementation.py --relay ' + relay, result.stderr)
+                self.assertFalse(self.out.exists())
+                self.assertEqual(self.call_counts(), (0, 0))
+
     def test_invalid_effort_stops_before_codex_starts(self):
         self.configure_effort('XHIGH')
         result = self.invoke()

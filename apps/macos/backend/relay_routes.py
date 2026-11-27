@@ -4,10 +4,11 @@ import model_services
 
 EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max', 'ultra')
 OFFICIAL_PROVIDER = model_services.OFFICIAL_CHANNEL
+QWEN_TOKEN_PLAN_PROVIDER = model_services.QWEN_TOKEN_PLAN_CHANNEL
 REVIEW_MODELS = model_services.REVIEW_MODELS
 IMPLEMENTATION_MODELS = {'token_plan': implementation_models.MODELS, **model_services.DIRECT_MODELS}
-AGY_REVIEW_PROVIDERS = ('codex', OFFICIAL_PROVIDER)
-AGY_IMPLEMENTATION_PROVIDERS = ('codex', OFFICIAL_PROVIDER)
+AGY_REVIEW_PROVIDERS = ('codex', OFFICIAL_PROVIDER, QWEN_TOKEN_PLAN_PROVIDER)
+AGY_IMPLEMENTATION_PROVIDERS = AGY_REVIEW_PROVIDERS
 AGY_SECTION_KEYS = ('review', 'implementation', 'dual_plan', 'codex_defaults')
 DEFAULT_REVIEW = {'provider': 'codex', 'model': None, 'effort': None, 'high_risk_effort': None}
 ROLES = ('review', 'implementation')
@@ -56,12 +57,19 @@ def parse_route(value, host_key, role, allowed_providers, error):
     provider = value.get('provider')
     if provider is None and role == 'review':
         provider = 'codex'
-    allowed_fields = ('provider', 'service', 'model') if provider == OFFICIAL_PROVIDER else (
-        'provider', 'model', *_effort_fields(role))
+    allowed_fields = ('provider', 'model')
+    if provider == OFFICIAL_PROVIDER:
+        allowed_fields += ('service',)
+    elif provider != QWEN_TOKEN_PLAN_PROVIDER:
+        allowed_fields += _effort_fields(role)
     _object(value, key, error, allowed_fields)
     if provider not in allowed_providers:
         raise error('ai-anti config: ' + key + '.provider must be one of ' + ', '.join(allowed_providers))
     model = value.get('model')
+    if provider == QWEN_TOKEN_PLAN_PROVIDER:
+        models = REVIEW_MODELS if role == 'review' else IMPLEMENTATION_MODELS
+        model_services.token_plan_selection({'model': model}, models, key, error)
+        return dict(provider=provider, model=model)
     if provider == OFFICIAL_PROVIDER:
         models = REVIEW_MODELS if role == 'review' else IMPLEMENTATION_MODELS
         service = value.get('service')
@@ -77,7 +85,7 @@ def parse_route(value, host_key, role, allowed_providers, error):
 
 def parse_official_implementation(value, host_key, error):
     """Validate an official implementation selection shared by the CLI and App."""
-    return parse_route(value, host_key, 'implementation', ('codex', OFFICIAL_PROVIDER), error)
+    return parse_route(value, host_key, 'implementation', AGY_IMPLEMENTATION_PROVIDERS, error)
 
 
 def parse_codex_defaults(value, host_key, error):
@@ -98,10 +106,26 @@ def is_official(route):
     return bool(route and route['provider'] == OFFICIAL_PROVIDER)
 
 
+def is_qwen_token_plan(route):
+    return bool(route and route['provider'] == QWEN_TOKEN_PLAN_PROVIDER)
+
+
+def is_non_codex(route):
+    return is_official(route) or is_qwen_token_plan(route)
+
+
+def route_service(route):
+    if is_qwen_token_plan(route):
+        return 'token_plan'
+    if is_official(route):
+        return route['service']
+
+
 def uses_token_plan(route):
-    return is_official(route) and route['service'] == 'token_plan'
+    return route_service(route) == 'token_plan'
 
 
 def vendor_service(route):
-    if is_official(route) and route['service'] in model_services.VENDOR_ENDPOINTS:
-        return route['service']
+    service = route_service(route)
+    if service in model_services.VENDOR_ENDPOINTS:
+        return service

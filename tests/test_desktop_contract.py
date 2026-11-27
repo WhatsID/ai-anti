@@ -754,6 +754,23 @@ for event in [
                 with self.assertRaisesRegex(StoreError, 'claude_relay.implementation'):
                     app_parse(config)
 
+    def test_subscription_command_template_threads_selected_tier_through_both_modes(self):
+        rules = (ROOT / 'adapters/claude-code/CLAUDE.global.md').read_text()
+        ladder = rules.split('**评审通道降级阶梯**', 1)[1].split('**会话内不重试**', 1)[0]
+        for tier, key in (('qwen_token_plan', 'qwen_token_plan_review'), ('official_api', 'official_review')):
+            line = next(line for line in ladder.splitlines() if line.strip().startswith(f'- `{tier}`'))
+            self.assertIn(f'/official-review --channel {tier}', line)
+            self.assertIn(f'claude_relay.{key}', line)
+        template = (ROOT / 'adapters/claude-code/commands/official-review.md').read_text()
+        self.assertIn('claude_review_tier(load(), channel)', template)
+        commands = template.split('```bash\n', 1)[1].split('```', 1)[0]
+        for mode in ('plan', 'diff'):
+            pattern = rf'review\.py" {mode} .*?(?=\npython3|\Z)'
+            command = re.search(pattern, commands, re.S).group()
+            self.assertIn('--relay claude --channel "$channel"', command)
+        self.assertIn('`route_channel` 等于所选档', template)
+        self.assertIn('`legacy_selection` 与预检一致', template)
+
     def test_agy_settings_view_and_package_contract(self):
         sources = ROOT / 'apps/macos/Sources/AIReviewBar'
         view = (sources / 'SettingsView.swift').read_text()

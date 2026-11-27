@@ -709,3 +709,16 @@ Token Plan 实施入口（准入 Codex 0.160.0/0.163.0）共用 `implementation_
   Chat Completions 并在成功时记录 `api_reported`。既有 CLI 版本及协议门禁继续生效。
 - macOS App 后端可读取并保留这些配置。Claude 官方路由的检测由后端拒绝，界面和检测支持留待二期。
   Claude 原生会话的核心 18 项与可选第 19 项仍待验收。[模型路由验证](MODEL_ROUTE_VALIDATION.zh-CN.md)
+
+## 2026-11-27 千问订阅独立通道 B1
+
+- Claude 和 Codex 的 `qwen_token_plan` 评审档分别读取 `claude_relay.qwen_token_plan_review`
+  和 `codex_relay.qwen_token_plan_review`，选择对象只含 `model`。Claude 可在
+  `review.channels` 同时配置 `qwen_token_plan` 与 `official_api`，按链顺序回退。
+- AGY 评审和实施、Claude 实施支持 `{"provider":"qwen_token_plan","model":"qwen4-max"}`。
+  CLI 延用既有 Token Plan Responses 传输、官方端点和双槽协议。
+- `official_api + service: token_plan` 继续按订阅执行，评审证据标记
+  `legacy_selection: true`。Claude 两档同列时禁止官方档再指向订阅，避免重复命中。
+- App 读取并保留新配置，服务和型号只读回显。激活的新路由的 App 检测待 B2。
+  B1 使用离线夹具和 `--prepare-only` 验证。回滚前可恢复配置副本。旧版若只有一个
+  `official_api` 槽，先备份两档配置，再选定一档按旧写法设置并移除新档名。

@@ -37,7 +37,7 @@ def parser():
     p.add_argument('--bundle', required=True)
     p.add_argument('--out', required=True)
     p.add_argument('--config-base', default=str(Path.cwd()))
-    p.add_argument('--channel', choices=('claude', 'qwen', 'qoder', 'official_api'))
+    p.add_argument('--channel', choices=('claude', 'qwen', 'qoder', 'official_api', 'qwen_token_plan'))
     p.add_argument('--host', choices=('codex', 'claude'), default='codex')
     p.add_argument('--model')
     p.add_argument('--qwen-executor', choices=('claude', 'codex'))

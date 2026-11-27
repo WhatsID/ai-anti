@@ -41,8 +41,9 @@ class StoreTests(unittest.TestCase):
         self.save(agy_review_route=dict(provider='codex', model='new-review'))
         token = dict(provider='official_api', service='token_plan', model='qwen4-max')
         qwen = dict(token, service='qwen')
-        for route in (token, qwen, token):
-            values = self.save(channel='official_api', agy_review_route=route,
+        subscription = dict(provider='qwen_token_plan', model='qwen4-max')
+        for route in (subscription, token, qwen, subscription):
+            values = self.save(channel=route['provider'], agy_review_route=route,
                                agy_implementation_route=route)['values']
             self.assertEqual(values['agy_review_route'], route)
             self.assertEqual(values['agy_implementation_route'], route)
@@ -55,6 +56,68 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(saved['values']['agy_review_route'], dict(review, model=None))
         self.assertEqual(saved['values']['agy_implementation_route'], dict(impl, model='new-impl'))
         self.assertNotIn('codex_defaults', json.loads(self.store.raw('ai'))['agy_relay'])
+
+    def test_subscription_routes_survive_mode_only_save_and_byte_exact_restore(self):
+        channel = 'qwen_token_plan'
+        channels = [channel, 'official_api', 'codex', 'same-family']
+        claude = {'qwen_token_plan_review': {'model': 'qwen4-max'},
+                  'official_review': {'service': 'kimi', 'model': 'kimi-k3'},
+                  'implementation': {'provider': channel, 'model': 'deepseek-v4-pro'},
+                  'qwen_executor': 'codex'}
+        codex_review = {'model': 'qwen3.8-max'}
+        agy = {'review': {'provider': channel, 'model': 'glm-5.3'},
+               'implementation': {'provider': channel, 'model': 'deepseek-v4.1-flash'}}
+        for host in ('claude', 'codex', 'agy'):
+            with self.subTest(host=host):
+                config = {'desktop': {'primary_host': host}, 'review': {'channels': channels},
+                          'claude_relay': claude, 'agy_relay': agy,
+                          'codex_relay': {'review_channel': channel, 'qwen_token_plan_review': codex_review}}
+                original = json.dumps(config, indent=3).encode()
+                self.write('ai', original)
+                snapshot = self.snapshot()
+                values = snapshot['values']
+                self.assertEqual(values['channel'], channel)
+                self.assertEqual(values['claude_qwen_token_plan_review'], claude['qwen_token_plan_review'])
+                self.assertEqual(values['qwen_token_plan_review'], codex_review)
+                self.assertEqual(values['claude_implementation_provider'], channel)
+                self.assertEqual(values['claude_implementation_model'], '')
+                self.assertEqual(values['agy_relay']['implementation'], agy['implementation'])
+                omitted = {*agy_relay.CHANGE_KEYS, 'claude_qwen_token_plan_review',
+                           'qwen_token_plan_review', 'claude_official_implementation',
+                           'claude_implementation_model', 'dual_plan_enabled', 'agy_dual_plan_enabled'}
+                draft = {key: value for key, value in values.items() if key not in omitted}
+                saved = self.store.save(dict(draft, mode='force', host_updates={}),
+                                        snapshot['fingerprints'], secret_actions={})
+                result = json.loads(self.store.raw('ai'))
+                self.assertEqual(result['claude_relay'], claude)
+                self.assertEqual(result['codex_relay']['qwen_token_plan_review'], codex_review)
+                self.assertEqual(result['agy_relay'], agy)
+                self.assertEqual(result['review']['channels'], channels)
+                self.assertEqual(saved['values']['mode'], 'force')
+                self.store.restore(saved['fingerprints'])
+                self.assertEqual(self.store.raw('ai'), original)
+
+    def test_subscription_restore_rejects_untrusted_responses_addresses(self):
+        channel = 'qwen_token_plan'
+        for config in (
+            {'codex_relay': {'review_channel': channel, 'qwen_token_plan_review': {'model': 'qwen4-max'}}},
+            {'review': {'channels': ['codex', channel]}, 'claude_relay': {'qwen_token_plan_review': {'model': 'qwen4-max'}}},
+            {'claude_relay': {'implementation': {'provider': channel, 'model': 'qwen4-max'}}},
+            {'agy_relay': {'implementation': {'provider': channel, 'model': 'qwen4-max'}}},
+        ):
+            with self.subTest(config=config):
+                profiles = {name: model_services.blank(name) for name in model_services.IDS}
+                profiles['token_plan']['responses_base_url'] = 'https://wrong.invalid/v1'
+                self.write('ai', dict(config, plugins={'qwen': profiles['token_plan']},
+                                      model_services=dict(version=1, active_api='token_plan', profiles=profiles)))
+                with self.assertRaisesRegex(StoreError, '官方 HTTPS'):
+                    self.save(mode='auto')
+                profiles['token_plan']['responses_base_url'] = model_services.DEFAULTS['responses_base_url']
+                saved = self.save(model_services=dict(version=1, active_api='token_plan', profiles=profiles))
+                current = self.store.raw('ai')
+                with self.assertRaisesRegex(StoreError, '官方 HTTPS'):
+                    self.store.restore(saved['fingerprints'])
+                self.assertEqual(self.store.raw('ai'), current)
 
     def test_agy_route_payload_conflicts_are_rejected_atomically(self):
         self.save(host='agy', primary_model='', channel='codex')

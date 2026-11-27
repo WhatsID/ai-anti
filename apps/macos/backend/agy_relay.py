@@ -82,14 +82,14 @@ def apply(ai, changes, error):
         if _identity(current) == _identity(target):
             continue
         changed = True
-        if routes.is_official(target):
-            if current and not routes.is_official(current):
+        if routes.is_non_codex(target):
+            if current and not routes.is_non_codex(current):
                 effort = {key: value for key, value in current.items()
                           if key in ('effort', 'high_risk_effort') and value is not None}
                 if effort:
                     defaults[role] = effort
             relay[role] = target
-        elif current and not routes.is_official(current):
+        elif current and not routes.is_non_codex(current):
             native = dict(relay[role]) if relay.get(role) is not None else {'provider': 'codex'}
             if target['model'] is None:
                 native.pop('model', None)
@@ -98,7 +98,7 @@ def apply(ai, changes, error):
             relay[role] = native
         else:
             native = {'provider': 'codex', 'model': target['model']}
-            if routes.is_official(current) and role in defaults:
+            if routes.is_non_codex(current) and role in defaults:
                 native.update(stored['codex_defaults'][role])
                 del defaults[role]
             relay[role] = native

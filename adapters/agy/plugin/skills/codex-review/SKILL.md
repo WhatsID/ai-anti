@@ -22,8 +22,10 @@ python3 "$mechanism/adapters/agy/scripts/codex_review.py" plan \
 `agy_relay.review.provider=codex` 或省略 provider 时使用单阶段只读 Codex CLI。
 用 --files 追加必要材料；所有材料合计至多 2 MiB。
 
-`provider=official_api` 按配置的 `service` 和 `model` 委托 `review.py`，依次生成独立清单
-和方案评审。通过 MCP 只读材料注册表提供材料，要求非空的 `--files`，可附 `--context`。
+`provider=qwen_token_plan` 使用订阅和配置的 `model`。`provider=official_api` 使用配置的
+`service` 和 `model`，兼容旧写法 `service: token_plan`。两者均将 provider 作为
+`--channel` 传给 `review.py`，依次生成独立清单和方案评审。通过 MCP 只读材料注册表
+提供材料，要求非空的 `--files`，可附 `--context`。
 复用的材料包包含全仓的 `tracked-paths.txt` 和 `git-status.txt`（含未跟踪文件名）。
 送审前按实际接收方逐项核对这些 Git 元数据、方案、需求与所选文件的外发授权。
 --prepare-only 仅生成准备产物，用于检查输入，收到 completed=false 时不得进入裁决。

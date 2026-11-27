@@ -137,6 +137,28 @@ class OfficialRoutes(unittest.TestCase):
         self.assertEqual(self.store.raw('secrets'), original_secrets)
         self.assertNotIn('official_review', self.read_config()['codex_relay'])
 
+    def test_subscription_review_selections_update_only_when_explicit_and_reject_conflicts(self):
+        claude = {'model': 'qwen4-max'}
+        codex = {'model': 'glm-5.3'}
+        result = self.save(claude_qwen_token_plan_review=claude, qwen_token_plan_review=codex)
+        self.assertEqual(result['values']['claude_qwen_token_plan_review'], claude)
+        self.assertEqual(result['values']['qwen_token_plan_review'], codex)
+        config = self.read_config()
+        config['review']['channels'] = ['qwen_token_plan', 'official_api', 'codex']
+        config['claude_relay']['official_review'] = {'service': 'kimi', 'model': 'kimi-k3'}
+        atomic(self.store.paths['ai'], encode(config))
+        before = self.store.raw('ai')
+        with self.assertRaisesRegex(StoreError, 'review.channels 配置冲突'):
+            self.save(claude_official_review={'service': 'token_plan', 'model': 'qwen4-max'})
+        self.assertEqual(self.store.raw('ai'), before)
+        with self.assertRaisesRegex(StoreError, '仅含 model'):
+            self.save(qwen_token_plan_review={'model': 'qwen4-max', 'service': 'token_plan'})
+        self.assertEqual(self.store.raw('ai'), before)
+        config['claude_relay']['official_review'] = {'service': 'token_plan', 'model': 'qwen4-max'}
+        atomic(self.store.paths['ai'], encode(config))
+        with self.assertRaisesRegex(StoreError, 'review.channels 配置冲突'):
+            self.store.read()
+
     def test_rejected_pairs_and_endpoint_overrides_do_not_read_credentials_or_write(self):
         snapshot = self.store.read()
         before = {key: self.store.raw(key) for key in self.store.paths}

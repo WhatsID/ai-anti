@@ -316,13 +316,17 @@ struct SettingsView: View {
                             }
                             if model.draft.channel == "qoder" && model.draft.host == "claude" { Text("已有 Qoder 配置（Claude 主模型暂不支持）").tag("qoder") }
                             if model.draft.channel == "codex" && model.draft.host == "codex" { Text("已有 Codex 配置（此主模型暂不支持）").tag("codex") }
-                            if !["codex", "qwen", "qoder", ReviewService.officialChannel].contains(model.draft.channel) { Text("已有配置：\(model.draft.channel)").tag(model.draft.channel) }
+                            if !["codex", "qwen", "qoder", ReviewService.officialChannel].contains(model.draft.channel) {
+                                Text(ReviewService.title(model.draft.channel)).tag(model.draft.channel)
+                            }
                         }.disabled(isSolo || (model.draft.host == "agy" && !model.draft.agyRelayError.isEmpty))
                     } content: {
                         if ReviewService.vendors.contains(model.reviewFamily) {
                             vendorPicker(model.reviewService).disabled(isSolo)
                         }
-                        if model.draft.host == "agy" && model.draft.agyReviewProvider == "codex" {
+                        if model.draft.channel == Draft.qwenTokenPlanChannel {
+                            field("评审模型") { Text(model.draft.reviewModel.isEmpty ? "未配置" : model.draft.reviewModel) }
+                        } else if model.draft.host == "agy" && model.draft.agyReviewProvider == "codex" {
                             codexModelPicker("评审模型", selection: $model.draft.agyReviewModel,
                                              options: model.reviewerOptions, custom: $customAgyReview)
                                 .disabled(isSolo || !model.draft.agyRelayError.isEmpty)
@@ -422,15 +426,19 @@ struct SettingsView: View {
                             Text("千问 Token Plan").tag("token_plan")
                             if model.draft.host == "codex" { Text(ReviewService.title("qoder")).tag("qoder") }
                             Text("API 直连").tag(ReviewService.directGroup)
-                            if selectedImplementationService == ReviewService.officialChannel {
-                                Text(ReviewService.title(ReviewService.officialChannel)).tag(ReviewService.officialChannel)
+                            if [ReviewService.officialChannel, Draft.qwenTokenPlanChannel].contains(selectedImplementationService) {
+                                Text(ReviewService.title(selectedImplementationService)).tag(selectedImplementationService)
                             }
                         }.disabled(!model.draft.implementationEnabled || (model.draft.host == "agy" && !model.draft.agyRelayError.isEmpty))
                     } content: {
                         if ReviewService.vendors.contains(selectedImplementationService) {
                             vendorPicker(implementationVendor).disabled(!model.draft.implementationModelEnabled)
                         }
-                        if model.draft.host == "agy" && model.draft.agyImplementationProvider == "codex" {
+                        if selectedImplementationService == Draft.qwenTokenPlanChannel {
+                            let selected = model.draft.host == "agy"
+                                ? model.draft.agyImplementationSelectedModel : model.draft.claudeImplementationSelectedModel
+                            field("实施模型 ID") { Text(selected) }
+                        } else if model.draft.host == "agy" && model.draft.agyImplementationProvider == "codex" {
                             codexModelPicker("实施模型 ID", selection: $model.draft.agyImplementationModel,
                                              options: model.secondaryOptions, custom: $customAgyImplementation)
                                 .disabled(!model.draft.implementationModelEnabled)

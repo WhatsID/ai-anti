@@ -251,15 +251,15 @@ def save(out, evidence):
             handle.write(payload)
 
 
-def official_review(args, interrupted):
+def official_review(args, interrupted, *, channel):
     from review import main as review_main
 
     if not args.files:
-        raise ValueError('official_api requires non-empty --files')
+        raise ValueError(channel + ' requires non-empty --files')
     out = args.out.expanduser()
     if out.is_symlink() or out.exists():
         raise ValueError('--out must be a new non-symlink path')
-    argv = ['plan', '--relay', 'agy', '--channel', 'official_api',
+    argv = ['plan', '--relay', 'agy', '--channel', channel,
             '--repo=' + str(args.repo), '--plan=' + str(args.plan), '--scale=' + args.scale,
             '--out=' + str(out), '--files']
     argv.extend('./' + path if path.startswith('-') else path for path in args.files)
@@ -287,10 +287,11 @@ def official_review(args, interrupted):
 def run(args, interrupted):
     config = load(args.config)
     review = agy_review(config)
-    if review['provider'] == 'official_api':
-        return official_review(args, interrupted)
+    provider = review['provider']
+    if provider in ('official_api', 'qwen_token_plan'):
+        return official_review(args, interrupted, channel=provider)
     if args.context:
-        raise ValueError('--context requires the official_api review route')
+        raise ValueError('--context requires the official_api review route or qwen_token_plan')
     env = {name: value for name, value in os.environ.items() if name not in GIT_OVERRIDES}
     repo, head, out, materials, hashes, review, limits, prompt = preflight(args, env, config, review)
     started = time.monotonic()

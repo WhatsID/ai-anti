@@ -129,7 +129,7 @@ def parser(families=None):
     result.add_argument("--plan")
     result.add_argument("--scale", required=True)
     result.add_argument("--out", required=True)
-    result.add_argument("--channel", choices=("claude", "qwen", "qoder", "official_api"))
+    result.add_argument("--channel", choices=("claude", "qwen", "qoder", "official_api", "qwen_token_plan"))
     result.add_argument("--config", type=Path)
     result.add_argument("--relay", choices=("codex", "agy", "claude"), default="codex")
     result.add_argument("--qwen-executor", choices=("claude", "codex"))

@@ -269,8 +269,9 @@ Responses 执行器（另配 `plugins.qwen.responses_base_url`）。Claude 主�
 以上内容已经够日常使用。本节面向这几种需求：主要用 Codex 干活、想用更便宜的模型做实施、想对已有的
 问题分析再要一份第二意见，或者想用图形界面改配置。用不到可以跳过。
 
-- **Codex 主导的路径**（主要用 Codex 干活时）：`--channel claude|qwen|qoder|official_api` 优先于 `codex_relay.review_channel`。
-  `official_api` 使用保存的 Token Plan 或厂商 Responses 选择。原有 Qwen 通道可以选 Claude CLI 或 Codex CLI 的 Responses 执行器
+- **Codex 主导的路径**（主要用 Codex 干活时）：`--channel claude|qwen|qoder|qwen_token_plan|official_api` 优先于 `codex_relay.review_channel`。
+  `qwen_token_plan` 使用独立的订阅型号选择，`official_api` 使用厂商选择并兼容 `service: token_plan` 的旧写法。
+  原有 Qwen 通道可以选 Claude CLI 或 Codex CLI 的 Responses 执行器
   （`codex_relay.qwen_executor`、`plugins.qwen.responses_base_url`）。Claude 主导的执行器由 `claude_relay.qwen_executor` 单独配置。
   调用方式与版本钉见 [codex-relay 技能](adapters/codex/skills/codex-relay/SKILL.md) 和 [兼容性说明](docs/COMPATIBILITY.md)。
 - **Codex 主导的实施来源**（想用更便宜的模型写代码时）：可选原生 Codex、千问 Token Plan、Qoder 订阅或厂商直连。Token Plan 支持订阅额度耗尽时切换到备用账号。厂商直连每次须明确授权并提供文件清单。契约与验证边界见[codex-relay 技能](adapters/codex/skills/codex-relay/SKILL.md) 和 [兼容性说明](docs/COMPATIBILITY.md)。

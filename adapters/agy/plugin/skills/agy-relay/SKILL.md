@@ -123,7 +123,9 @@ python3 "$mechanism/adapters/agy/scripts/codex_review.py" plan \
 
 从 `agy_relay.review` 确认本轮的 `provider`、模型及接收方。默认 `codex` 使用单阶段
 只读 Codex CLI，并按风险档选择思考深度。需要时用 --files 加入仓库内相对文件；总材料至多 2 MiB。
-`official_api` 使用配置的 `service` 与 `model`，通过 `review.py` 和 MCP 只读材料注册表执行两阶段评审，
+`qwen_token_plan` 只配置 `provider` 和 `model`，专用于千问订阅。`official_api` 配置
+`service` 与 `model`，旧写法 `service: token_plan` 仍可用。两个 provider 通过
+`review.py` 和 MCP 只读材料注册表执行两阶段评审，
 必须提供非空的 `--files`，可用 `--context` 补充材料。复用的材料包包含全仓的
 `tracked-paths.txt` 和 `git-status.txt`（含未跟踪文件名）。送审前按实际接收方核对这些
 Git 元数据、方案、需求与所选文件的外发授权；未获授权时停止。--prepare-only 仅准备材料。
@@ -131,8 +133,9 @@ Git 元数据、方案、需求与所选文件的外发授权；未获授权时�
 独立评审依 R4 先读 request，再列独立清单并读取方案。0 仍须核对 completed=true，
 2 表示预检失败，1 表示失败，130/143 表示中断。原生 Codex 路由实际读取 warnings.json，对照
 review_raw.jsonl 逐条核对 failed_command。官方路由核对 manifest.json、status.json、report.md
-与两阶段日志，确认材料完整读取及 `relay=agy`、实际服务、请求模型、`actual_model=null`、
-`model_evidence=requested_only`。对 request 或方案的读取失败须有后续成功读取证据；
+与两阶段日志，确认材料完整读取及 `relay=agy`、`route_channel`、服务、请求模型、`actual_model=null`、
+`model_evidence=requested_only`。旧订阅写法记录 `legacy_selection: true`，汇报注明「（旧写法）」。
+对 request 或方案的读取失败须有后续成功读取证据；
 未读到 request 或方案，整轮作废。连接器事件使整轮作废。保留尝试日志与版本警告。
 暂态重试由共享入口管理。
 
@@ -169,7 +172,7 @@ python3 "$mechanism/adapters/claude-code/scripts/codex_implement.py" \
 ```
 
 上面的入口用于 `agy_relay.implementation.provider=codex`，必须配置明确的 `model`。
-`provider=official_api` 改用下面的共用入口，由配置确定服务与模型。
+`provider=qwen_token_plan` 或 `provider=official_api` 改用下面的共用入口，由配置确定服务与模型。
 
 ```bash
 python3 "$mechanism/adapters/codex/skills/codex-relay/scripts/implementation.py" \
@@ -177,7 +180,8 @@ python3 "$mechanism/adapters/codex/skills/codex-relay/scripts/implementation.py"
   --out "$implement_out" < /dev/null
 ```
 
-`token_plan` 通过 Codex CLI Responses 执行，入口要求关联工作树根与有效 HEAD。千问、Kimi、
+`qwen_token_plan` 与旧写法 `official_api + service: token_plan` 均通过 Codex CLI Responses 执行，
+入口要求关联工作树根与有效 HEAD。千问、Kimi、
 DeepSeek 官方直连走 Chat Completions，按当次授权逐项附加 `--file <工作树相对路径>`，
 使外发和写入范围可核验。先确认接收方和授权范围。`token_plan/deepseek-v4-pro`
 在 Codex CLI 正式实施复测中未通过协议校验，沿用同一校验。

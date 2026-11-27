@@ -94,16 +94,16 @@
    `python3 "<机制根>/adapters/claude-code/scripts/codex_implement.py" --workspace "<隔离工作树>" --prompt "<提示词文件>" --out "<scratchpad 下新目录>" < /dev/null`。
    读取 manifest、status 和完整日志。成功后先独立终审，再逐文件落回并回收工作树。失败保留日志与部分候选，停下报告用户。
    仅在该入口完成实施且第 5 步要求行为返工时，用同一工作树、`--resume-from <上一轮成功的 --out 目录>` 和新的 `--out` 续接。若报 `session_not_found`，保留候选树和证据，停下报告「会话缺失，可改用冷启动」，由用户裁决。用户选择冷启动时，用新的 `--out` 及完整提示词（方案、request、共享方法路径、改动清单、硬边界、当前进度和终审意见）调用首轮入口，省略 `--resume-from`。
-   选定 `official_api` 时，候选必须是 **detached linked worktree**，按上述规则固定基线与已确认纳入的脏改动。按配置中的服务核对外发授权。Token Plan 沿用上述提示词的主树绝对路径模板。厂商直连仅能读取提示词正文与 `--file` 提供的文件内容，须在提示词文件中内联获准外发的定稿要求、验收条件和适用共享方法要点。`--file` 逐个列出获准写入的工作树相对路径，方案和 request 不列入可写范围。
+   选定 `qwen_token_plan` 或 `official_api` 时，候选必须是 **detached linked worktree**，按上述规则固定基线与已确认纳入的脏改动。按配置中的服务核对外发授权。`qwen_token_plan` 与旧写法 `official_api + service: token_plan` 均走 Token Plan 路径，沿用上述提示词的主树绝对路径模板。厂商直连仅能读取提示词正文与 `--file` 提供的文件内容，须在提示词文件中内联获准外发的定稿要求、验收条件和适用共享方法要点。`--file` 逐个列出获准写入的工作树相对路径，方案和 request 不列入可写范围。
    按 `core/CLI_DISCIPLINE.md` 调用并监控。厂商直连按上述范围附加 `--file <相对路径>`。
    `python3 "<机制根>/adapters/codex/skills/codex-relay/scripts/implementation.py" --relay claude --workspace "<隔离工作树>" --prompt "<提示词文件>" --out "<scratchpad 下新目录>" < /dev/null`。
    核对退出码、manifest、status（`relay == "claude"`、服务、请求模型与模型证据）、完整日志和 diff。成功后先独立终审再落回。失败、中断或配置错误时保留现场，停止并请用户裁决。禁止自动重试、换模型、改派子代理或主模型接管。官方入口无 `--resume-from`，返工经用户裁决后，用同一候选树、新的 `--out` 和完整返工材料冷启动。
 5. **终审**：实际读取适用共享方法并核对验证证据，对照方案与 baseline 只审查本任务的增量改动（包括未跟踪的新文件）。无行为影响的机械性缺陷（拼写、注释、明显笔误）主模型直接修掉；任何行为层面的问题带着审查意见按第 4 步选择的实施路径返工。有疑点可按通道顺序再跑一轮增量评审（缺省为 `codex exec --sandbox read-only`）。Codex 实施的增量跳过 `codex` 档，按通道顺序选择下一跨模型档，主模型仍负责终审。项目有模块尺寸门禁的，终审**复核门禁输出**：有抬线（把基线值调大）的，理由必须已写在方案或 implementer 的实施报告里（正文默认不提交，终审面对的是**未提交增量**，此时还没有提交信息可读——获授权提交时再把该理由写进提交信息），理由不成立即退回抽取；门禁被摘除或被加进例外表的一律视为行为层面问题。终审同时复核实施是否引入了第 3b 步确认清单**之外**的新用户可见差异——发现即视为行为层面问题，转用户裁决或重派返工，不得靠事后汇报带过。
-   隔离实施的增量评审以实际承载改动的候选工作树根为 `--repo`。官方实施的增量跳过服务与模型都相同的 `official_api` 档，`codex` 档照常可用。
+   隔离实施的增量评审以实际承载改动的候选工作树根为 `--repo`。官方实施的增量跳过服务与模型都相同的 `qwen_token_plan` / `official_api` 档（含旧写法），`codex` 档照常可用。
    经 Codex 实施入口续接时，返工提示词写明终审意见和期望验收、主模型终审期间全部机械修改的路径及摘要（先重读并保留这些修改）、改动范围和硬边界，省略方案全文。返工完成后，仍审查相对候选基线的全部增量。
 6. **汇报**：向用户汇报方案要点（若配置或触发了双方案规划，注明协作方、请求模型与深度及 `requested_only` 口径、综合方，或临时禁用来源，或降级回 Claude 单方案的失败阶段与原因。执行过双方案调用时写明实际使用的目录及规划工作树的处置状态，保留时附路径。当次消息显式触发时注明「由用户当次指令触发」）、评审意见的逐条裁决结果（注明实际评审通道）（可翻译整理，不得合并或遗漏条目）、改动文件清单、验证结果、终审结论。
    通过 Codex 实施入口运行时，补记每轮 `--out`、是否续接（附 `thread_id`），以及是否因会话缺失经用户裁决改用冷启动。
-   通过官方实施入口运行时，补记服务、请求模型、模型证据、每轮 `--out` 与 Token Plan 槽位切换情况。
+   通过官方实施入口运行时，补记通道（`route_provider`）、服务、请求模型、模型证据、每轮 `--out` 与 Token Plan 槽位切换情况。
 
 ## 评审四问（兼容入口）
 
@@ -126,7 +126,8 @@
   全程不变：方案定稿与裁决权在主模型，终审、验证闸门、提交与授权边界照旧，同一时刻只允许一个实施者改动工作树。已知局限：Anthropic API 整体不可用时主模型自身也无法工作，此阶梯只解决「子代理请求撞上部分过载」的情形。
 - **评审通道降级阶梯**（通道顺序读用户配置 `review.channels`，缺省 `["codex", "same-family"]`；判定为失败的情形：调用失败、超时、输出为空或明显截断、配额耗尽；各逻辑阶段依 `core/MODEL_RETRY.md` 有限重试，确定性配额耗尽、未知/协议/材料失败不重试）：按通道顺序逐档尝试。**每档只报告本档成败，是否进入下一档由主模型按本顺序决定**；配置里写了未安装的插件、配置缺失或凭证缺失的通道，即判该档不可用，如实标注后直接降下一档。
   - `codex`（内置跨模型档，缺省第一档）：`codex exec --sandbox read-only`，模板见 `adapters/claude-code/commands/codex-review.md`。
-  - `official_api`（内置跨模型档）：按 `review.channels` 中的位置调用 `/official-review`，独立读取 `claude_relay.official_review`。缺失或 null 判本档不可用，配置损坏即停止。模板见 `adapters/claude-code/commands/official-review.md`。
+  - `qwen_token_plan`（内置跨模型档，千问 Token Plan 订阅）：按 `review.channels` 中的位置调用 `/official-review --channel qwen_token_plan`，独立读取 `claude_relay.qwen_token_plan_review`。缺失或 null 判本档不可用，配置损坏或冲突即停止。
+  - `official_api`（内置跨模型档，厂商 API）：按 `review.channels` 中的位置调用 `/official-review --channel official_api`，独立读取 `claude_relay.official_review`。缺失或 null 判本档不可用，配置损坏即停止。旧写法 `service: token_plan` 仍按千问订阅执行并注明「（旧写法）」。两档同列且本档使用旧写法时，两档均报配置冲突，防止订阅额度耗尽后重复命中同一订阅（见 `core/DESIGN_RATIONALE.md` 的 2026-11-27 B1 条目）。模板见 `adapters/claude-code/commands/official-review.md`。
   - 插件档（跨模型，如 `qwen`；契约见 `docs/PLUGINS.md`，经 `install.sh --with-plugin <name>` 安装）：命令由插件提供，qwen 为 `/qwen-review`（执行器按插件模板的选择规则（Anthropic 或 Codex Responses），模板见 `plugins/qwen/commands/qwen-review.md`），评审纪律与 Codex 完全相同，汇报标注插件 `plugin.json` 的 `label`（qwen 为「qwen 评审」）。插件凭证按其模板的查找接口取用；全部缺失即判本档不可用，直接降下一档。
   - `same-family`（同族评审子代理档，2026-08-07 用户批准）：派 `adversarial-reviewer` 子代理（定义见 `adapters/claude-code/agents/adversarial-reviewer.md`，model opus + **effort max** + 只读工具白名单），编排模板见 `adapters/claude-code/commands/opus-review.md`；汇报必须标注「同族评审，非跨模型」。补偿条款、空上下文输入和独立复核要求见 `core/REVIEW_PRINCIPLES.md` R9，缺一即不算过评审；本档仍是受限例外，**无论在配置中排第几，都只在配置中的全部跨模型通道均不可用时启用**，不得作为默认；任一跨模型通道恢复即回到跨模型评审。
   - 全部通道都不可用时（含 Anthropic API 故障、同族子代理额度耗尽、或子代理返回空/明显跑偏）：普通大任务注明「未经交叉评审」，跳过评审并推进需求核对，仍按第 3b 步核对实施授权；命中高风险触发器或重大方案的任务必须停下，请用户选择等待、其他评审方式或明确授权跳过。

@@ -22,6 +22,7 @@ import AppKit
 }
 
 struct Draft: Equatable {
+    static let qwenTokenPlanChannel = "qwen_token_plan"
     var host = "claude"
     var primaryModel = ""
     var channel = "codex"
@@ -52,6 +53,7 @@ struct Draft: Equatable {
     var accountDictionary: [String: Any] { ["version": 1, "auto_failover": autoFailover, "backup": ["credential_paths": backupProfile.credentialPaths, "credential_key": backupProfile.credentialKey]] }
     var officialReview: RouteSelection?
     var claudeOfficialReview: RouteSelection?
+    var qwenTokenPlanReviewModels: [String: String] = [:]
     var directImplementation: RouteSelection?
     var vendorCredentials = Dictionary(uniqueKeysWithValues: ReviewService.vendors.map { ($0, VendorCredential()) })
     var hostOfficialReview: RouteSelection? {
@@ -81,8 +83,12 @@ struct Draft: Equatable {
     var missingOfficialReview: Bool { channel == ReviewService.officialChannel && activeOfficialReview == nil }
     var qwenModel: String { get { profile.model } set { profile.model = newValue } }
     var reviewModel: String {
-        get { channel == ReviewService.officialChannel ? activeOfficialReview?.model ?? "" : qwenModel }
+        get {
+            if channel == Self.qwenTokenPlanChannel { return qwenTokenPlanReviewModels[host] ?? "" }
+            return channel == ReviewService.officialChannel ? activeOfficialReview?.model ?? "" : qwenModel
+        }
         set {
+            guard channel != Self.qwenTokenPlanChannel else { return }
             if var selection = activeOfficialReview {
                 selection.model = newValue
                 hostOfficialReview = selection
@@ -103,6 +109,7 @@ struct Draft: Equatable {
     var claudeImplementationProvider = "claude-agent"
     var claudeImplementationModel = ""
     var claudeOfficialImplementation: RouteSelection?
+    var claudeQwenTokenPlanImplementationModel = ""
     var claudeImplementationService: String {
         get {
             claudeImplementationProvider == ReviewService.officialChannel
@@ -123,7 +130,8 @@ struct Draft: Equatable {
     }
     var claudeImplementationSelectedModel: String {
         get {
-            claudeImplementationProvider == ReviewService.officialChannel
+            if claudeImplementationProvider == Self.qwenTokenPlanChannel { return claudeQwenTokenPlanImplementationModel }
+            return claudeImplementationProvider == ReviewService.officialChannel
                 ? claudeOfficialImplementation?.model ?? "" : claudeImplementationModel
         }
         set {
@@ -144,11 +152,15 @@ struct Draft: Equatable {
     var agyOfficialImplementation: RouteSelection?
     var agyReviewModel = ""
     var agyImplementationModel = ""
+    var agyQwenTokenPlanImplementationModel = ""
     var agyReviewEffort = ""
     var agyImplementationEffort = ""
     var agyRelayError = ""
     var agyImplementationService: String {
-        get { agyImplementationProvider == ReviewService.officialChannel ? agyOfficialImplementation?.service ?? "codex" : "codex" }
+        get {
+            if agyImplementationProvider == Self.qwenTokenPlanChannel { return agyImplementationProvider }
+            return agyImplementationProvider == ReviewService.officialChannel ? agyOfficialImplementation?.service ?? "codex" : "codex"
+        }
         set {
             if newValue == "codex" {
                 agyImplementationProvider = "codex"
@@ -163,30 +175,40 @@ struct Draft: Equatable {
         }
     }
     var agyImplementationSelectedModel: String {
-        get { agyImplementationProvider == "codex" ? agyImplementationModel : agyOfficialImplementation?.model ?? "" }
+        get {
+            if agyImplementationProvider == Self.qwenTokenPlanChannel { return agyQwenTokenPlanImplementationModel }
+            return agyImplementationProvider == "codex" ? agyImplementationModel : agyOfficialImplementation?.model ?? ""
+        }
         set {
             if agyImplementationProvider == "codex" { agyImplementationModel = newValue }
-            else { agyOfficialImplementation?.model = newValue }
+            else if agyImplementationProvider == ReviewService.officialChannel { agyOfficialImplementation?.model = newValue }
         }
     }
     var agyReviewRoutePayload: [String: String] {
+        if agyReviewProvider == Self.qwenTokenPlanChannel {
+            return ["provider": agyReviewProvider, "model": qwenTokenPlanReviewModels["agy"] ?? ""]
+        }
         if agyReviewProvider == ReviewService.officialChannel, let official = agyOfficialReview {
             return official.dictionary.merging(["provider": agyReviewProvider]) { _, value in value }
         }
         return agyReviewModel.isEmpty ? ["provider": "codex"] : ["provider": "codex", "model": agyReviewModel]
     }
     var agyImplementationRoutePayload: [String: String] {
+        if agyImplementationProvider == Self.qwenTokenPlanChannel {
+            return ["provider": agyImplementationProvider, "model": agyQwenTokenPlanImplementationModel]
+        }
         if agyImplementationProvider == ReviewService.officialChannel, let official = agyOfficialImplementation {
             return official.dictionary.merging(["provider": agyImplementationProvider]) { _, value in value }
         }
         return ["provider": "codex", "model": agyImplementationModel]
     }
     var agyReviewSelectedModel: String {
+        if agyReviewProvider == Self.qwenTokenPlanChannel { return qwenTokenPlanReviewModels["agy"] ?? "" }
         let selected = agyReviewProvider == "codex" ? agyReviewModel : agyOfficialReview?.model ?? ""
         return selected.isEmpty ? "CLI 默认" : selected
     }
     func agyReviewDescription(separator: String) -> String {
-        let service = agyReviewProvider == "codex" ? "codex" : agyOfficialReview?.service ?? "codex"
+        let service = agyReviewProvider == ReviewService.officialChannel ? agyOfficialReview?.service ?? "codex" : agyReviewProvider
         return ReviewService.title(service) + separator + agyReviewSelectedModel
     }
     func agyImplementationDescription(separator: String) -> String {
@@ -221,7 +243,7 @@ struct Draft: Equatable {
     var implementationEnabled: Bool { mode != "solo" }
     var implementationModelEnabled: Bool {
         guard implementationEnabled else { return false }
-        if host == "agy" { return agyRelayError.isEmpty }
+        if host == "agy" { return agyRelayError.isEmpty && agyImplementationProvider != Self.qwenTokenPlanChannel }
         return host == "codex" || claudeImplementationProvider == "codex"
             || (claudeImplementationProvider == ReviewService.officialChannel && claudeOfficialImplementation != nil)
     }
@@ -315,13 +337,17 @@ struct Draft: Equatable {
         return result
     }
     var dictionary: [String: Any] {
-        ["official_review": officialReview?.dictionary as Any? ?? NSNull(),
+        var values: [String: Any] = ["official_review": officialReview?.dictionary as Any? ?? NSNull(),
          "claude_official_review": claudeOfficialReview?.dictionary as Any? ?? NSNull(),
-         "claude_official_implementation": claudeOfficialImplementation?.dictionary as Any? ?? NSNull(),
          "direct_implementation": directImplementation?.dictionary as Any? ?? NSNull(),
          "token_plan_accounts": accountDictionary, "model_services": serviceDictionary, "host": host, "primary_model": primaryModel, "channel": channel, "reviewer_model": reviewerModel, "qwen_model": qwenModel, "secondary_model": secondaryModel, "token_plan_implementation_model": tokenPlanImplementationModel, "implementation_provider": implementationProvider, "mode": mode, "base_url": baseURL, "responses_base_url": responsesBaseURL, "qwen_executor": "codex",
-         "claude_implementation_provider": claudeImplementationProvider, "claude_implementation_model": claudeImplementationModel,
+         "claude_implementation_provider": claudeImplementationProvider,
          "claude_qwen_executor": "codex", "codex_models": codexModels]
+        if claudeImplementationProvider != Self.qwenTokenPlanChannel {
+            values["claude_implementation_model"] = claudeImplementationModel
+            values["claude_official_implementation"] = claudeOfficialImplementation?.dictionary as Any? ?? NSNull()
+        }
+        return values
     }
 }
 
@@ -461,7 +487,7 @@ struct Draft: Equatable {
     }
     var reviewExecutorLabel: String {
         switch draft.channel {
-        case "qwen", ReviewService.officialChannel: return "Codex CLI · Responses"
+        case "qwen", ReviewService.officialChannel, Draft.qwenTokenPlanChannel: return "Codex CLI · Responses"
         case "qoder": return "Qoder CLI"
         default: return "Codex CLI"
         }
@@ -487,6 +513,7 @@ struct Draft: Equatable {
         case "codex": detail = saved.reviewerModel.isEmpty ? "CLI 默认" : saved.reviewerModel
         case "qoder": detail = "Kimi-K3.1-Pro"
         case "qwen", ReviewService.officialChannel: detail = "Responses · " + saved.reviewModel
+        case Draft.qwenTokenPlanChannel: detail = saved.reviewModel.isEmpty ? "未配置" : saved.reviewModel
         default: detail = saved.qwenModel
         }
         return "\(saved.host == "claude" ? "Claude" : "Codex") → \(service) · \(detail)"
@@ -853,10 +880,17 @@ struct Draft: Equatable {
         d.reviewerModel = text("reviewer_model"); d.qwenModel = text("qwen_model"); d.secondaryModel = text("secondary_model"); d.tokenPlanImplementationModel = v["token_plan_implementation_model"] as? String ?? ModelCatalog.implementationGLM; d.implementationProvider = v["implementation_provider"] as? String ?? "codex"; d.mode = text("mode"); d.baseURL = text("base_url"); d.responsesBaseURL = text("responses_base_url")
         d.officialReview = RouteSelection(v["official_review"])
         d.claudeOfficialReview = RouteSelection(v["claude_official_review"])
+        d.qwenTokenPlanReviewModels["claude"] = (v["claude_qwen_token_plan_review"] as? [String: String])?["model"]
+        d.qwenTokenPlanReviewModels["codex"] = (v["qwen_token_plan_review"] as? [String: String])?["model"]
         d.directImplementation = RouteSelection(v["direct_implementation"])
         d.claudeImplementationProvider = v["claude_implementation_provider"] as? String ?? "claude-agent"
         d.claudeImplementationModel = text("claude_implementation_model")
-        d.claudeOfficialImplementation = RouteSelection(v["claude_official_implementation"])
+        let claudeImplementation = RouteSelection(v["claude_official_implementation"])
+        if d.claudeImplementationProvider == Draft.qwenTokenPlanChannel {
+            d.claudeQwenTokenPlanImplementationModel = claudeImplementation?.model ?? ""
+        } else {
+            d.claudeOfficialImplementation = claudeImplementation
+        }
         d.agyReviewModel = text("agy_review_model")
         d.agyImplementationModel = text("agy_implementation_model")
         d.agyRelayError = text("agy_relay_error")
@@ -865,8 +899,14 @@ struct Draft: Equatable {
             let implementation = relay["implementation"] as? [String: Any] ?? [:]
             let defaults = relay["codex_defaults"] as? [String: [String: String]] ?? [:]
             d.agyReviewProvider = review["provider"] as? String ?? "codex"
+            if d.agyReviewProvider == Draft.qwenTokenPlanChannel {
+                d.qwenTokenPlanReviewModels["agy"] = review["model"] as? String
+            }
             d.agyOfficialReview = RouteSelection(review)
             d.agyImplementationProvider = implementation["provider"] as? String ?? "codex"
+            if d.agyImplementationProvider == Draft.qwenTokenPlanChannel {
+                d.agyQwenTokenPlanImplementationModel = implementation["model"] as? String ?? ""
+            }
             d.agyOfficialImplementation = RouteSelection(implementation)
             d.agyReviewEffort = review["effort"] as? String ?? defaults["review"]?["effort"] ?? ""
             d.agyImplementationEffort = implementation["effort"] as? String ?? defaults["implementation"]?["effort"] ?? ""

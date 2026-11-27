@@ -118,3 +118,4 @@ adapters/codex/tests/test_review_channels.py:fixture@example.invalid
 adapters/codex/tests/test_review_channels.py:qwen3.8-max
 tests/test_desktop_contract.py:qwen3.8-max
 docs/FEATURE_TODOS.md:qwen3.8-max
+apps/macos/backend/model_services.py:配置冲突：qwen_token_plan 与 official_api 两档不能重复使用千问 Token Plan

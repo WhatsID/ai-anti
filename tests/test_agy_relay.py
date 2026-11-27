@@ -236,6 +236,23 @@ class PlanReviewTests(unittest.TestCase):
                     self.assertEqual(material('repo/' + context.name), 'review context')
         self.assertFalse(self.calls.exists())
 
+    def test_subscription_review_entry_forwards_its_channel(self):
+        self.official_config('token_plan', 'qwen4-max')
+        config = json.loads(self.config.read_text())
+        config['agy_relay']['review'] = dict(provider='qwen_token_plan', model='qwen4-max')
+        self.config.write_text(json.dumps(config))
+        missing = self.run_review('--prepare-only')
+        self.assertEqual(missing.returncode, 2, missing.stderr)
+        self.assertIn('qwen_token_plan requires non-empty --files', missing.stderr)
+        result = self.run_review('--prepare-only', '--files', 'source.txt')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name in ('status.json', 'manifest.json'):
+            record = json.loads((self.out / name).read_text())
+            self.assertEqual((record['route_channel'], record['service'], record['requested_model']),
+                             ('qwen_token_plan', 'token_plan', 'qwen4-max'))
+            self.assertIs(record['legacy_selection'], False)
+        self.assertFalse(self.calls.exists())
+
     def test_official_review_exit_codes_for_missing_material_and_execution(self):
         self.official_config()
         self.assert_unstarted(self.run_review('--prepare-only'))

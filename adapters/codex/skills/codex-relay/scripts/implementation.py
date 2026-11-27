@@ -217,7 +217,7 @@ def main():
     parser.add_argument('--out', required=True, type=Path)
     parser.add_argument('--config', type=Path)
     parser.add_argument('--relay', choices=('codex', 'agy', 'claude'), default='codex')
-    parser.add_argument('--provider', choices=('codex', 'token_plan', 'qoder', 'custom_api'))
+    parser.add_argument('--provider', choices=('codex', 'token_plan', 'qoder', 'custom_api', 'qwen_token_plan'))
     parser.add_argument('--model')
     parser.add_argument('--file', action='append', help='authorized workspace-relative text path for custom_api')
     parser.add_argument('--prepare-only', action='store_true')

@@ -136,9 +136,9 @@ def claude_implementation(data):
     value = lookup(data, key)
     if value is None:
         return None
-    if not isinstance(value, dict) or value.get('provider') not in ('codex', 'official_api'):
-        raise ConfigError('ai-anti config: ' + key + ' must be an object with provider codex, official_api')
-    if value['provider'] == 'official_api':
+    if not isinstance(value, dict) or value.get('provider') not in ('codex', 'official_api', 'qwen_token_plan'):
+        raise ConfigError('ai-anti config: ' + key + ' must be an object with provider codex, official_api, qwen_token_plan')
+    if value['provider'] != 'codex':
         return _relay_routes().parse_official_implementation(value, 'claude_relay', ConfigError)
     model = value.get('model')
     if not isinstance(model, str) or not model or any(c.isspace() for c in model):
@@ -155,6 +155,33 @@ def claude_official_review(data):
     from token_plan_transport import service_contract
     services = service_contract()
     return services.selection(value, services.REVIEW_MODELS, key, ConfigError)
+
+
+def claude_review_tier(data, channel):
+    """Resolve only the requested Claude review tier after checking duplicate routes."""
+    from token_plan_transport import service_contract
+    services = service_contract()
+    tiers = (services.QWEN_TOKEN_PLAN_CHANNEL, services.OFFICIAL_CHANNEL)
+    if channel not in tiers:
+        raise ConfigError('Claude review tier must be qwen_token_plan or official_api')
+    review = lookup(data, 'review')
+    if review is not None and not isinstance(review, dict):
+        raise ConfigError('ai-anti config: review.channels parent is not an object')
+    channels = (review or {}).get('channels', [])
+    if not isinstance(channels, list) or not all(isinstance(c, str) for c in channels):
+        raise ConfigError('ai-anti config: review.channels must be an array of strings')
+    if all(tier in channels for tier in tiers):
+        services.review_tier_conflict(channels, lookup(data, 'claude_relay.official_review'),
+                                      'review.channels', ConfigError)
+    if channel == services.QWEN_TOKEN_PLAN_CHANNEL:
+        key = 'claude_relay.qwen_token_plan_review'
+        selected = services.token_plan_selection(lookup(data, key), services.REVIEW_MODELS, key, ConfigError)
+    else:
+        selected = claude_official_review(data)
+    if selected is None:
+        return None
+    return dict(selected, route_channel=channel,
+                legacy_selection=channel == services.OFFICIAL_CHANNEL and selected['service'] == 'token_plan')
 
 
 def _agy_object(value, key, allowed):

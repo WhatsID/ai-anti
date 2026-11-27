@@ -259,8 +259,20 @@ def result(kind, state, message, snapshot, actual='未知'):
     return dict(kind=kind, state=state, message=message, signature=snapshot['signature'], actual_model=actual,
                 checked_at=time.strftime('%Y-%m-%d %H:%M:%S'), timestamp=time.time())
 
+def guard_qwen_token_plan(values):
+    host = values['host']
+    channel = services.QWEN_TOKEN_PLAN_CHANNEL
+    active = (values['channel'] == channel
+              or host == 'claude' and values['claude_implementation_provider'] == channel
+              or host == 'agy' and relay_routes.is_qwen_token_plan(values['agy_implementation_route']))
+    if active and values['mode'] != 'solo':
+        raise CheckError('qwen_token_plan 通道的 App 检测待 B2，请用 CLI 正式入口验证')
+    return active
+
+
 def local_agy(store, snapshot, source):
     v = snapshot['values']
+    guard_qwen_token_plan(v)
     solo = v['mode'] == 'solo'
     if not solo:
         validate_agy(v)
@@ -274,7 +286,7 @@ def local_agy(store, snapshot, source):
         review_budgets(store, root)
         if implementation is None:
             raise CheckError('AGY 实施未配置 agy_relay.implementation；实施阶段会停止')
-        native_impl = implementation['provider'] == 'codex'
+        native_impl = not relay_routes.is_non_codex(implementation)
         token_impl = relay_routes.uses_token_plan(implementation)
         validate_agy_review(store, v, check_accounts=False)
         if token_impl:
@@ -302,7 +314,7 @@ def local_agy(store, snapshot, source):
                 claude_version, claude_compat = planning_version(root, log, 'claude')
             elif native_impl:
                 check_claude_codex_version(root, log)
-            elif relay_routes.is_official(review) or token_impl:
+            elif relay_routes.is_non_codex(review) or token_impl:
                 check_responses_codex_version(root, log)
     if store.read()['signature'] != snapshot['signature']:
         raise CheckError('检测中配置或凭证发生变化，结果作废')
@@ -328,7 +340,7 @@ def official_service_label(service):
 
 
 def agy_route_label(route):
-    service = official_service_label(route['service']) if relay_routes.is_official(route) else 'Codex'
+    service = official_service_label(relay_routes.route_service(route)) if relay_routes.is_non_codex(route) else 'Codex'
     return service + ' · ' + (route['model'] or 'CLI 默认')
 
 
@@ -349,14 +361,19 @@ def validate_agy_review(store, values, *, check_accounts=True):
 
 
 def official_review(values):
-    if values.get('channel') != services.OFFICIAL_CHANNEL:
+    channel = values.get('channel')
+    if channel not in (services.OFFICIAL_CHANNEL, services.QWEN_TOKEN_PLAN_CHANNEL):
         return None
-    if values.get('host') == 'claude':
-        return values['claude_official_review']
     if values.get('host') == 'agy':
         route = values['agy_review_route']
-        return {key: route[key] for key in ('service', 'model')} if relay_routes.is_official(route) else None
-    return values['official_review']
+        if relay_routes.is_non_codex(route):
+            return dict(service=relay_routes.route_service(route), model=route['model'])
+        return None
+    prefix = 'claude_' if values.get('host') == 'claude' else ''
+    if channel == services.QWEN_TOKEN_PLAN_CHANNEL:
+        selected = values[prefix + 'qwen_token_plan_review']
+        return dict(selected, service='token_plan') if selected is not None else None
+    return values[prefix + 'official_review']
 
 
 def is_token_plan_review(values):
@@ -411,13 +428,14 @@ def local(store, source=None):
     v = snapshot['values']
     if v['host'] == 'agy':
         return local_agy(store, snapshot, source)
-    claude_review = claude_official_review_selected(v)
+    subscription = guard_qwen_token_plan(v)
+    claude_review = not subscription and claude_official_review_selected(v)
     claude = v['host'] == 'claude'
     solo = v['mode'] == 'solo'
     claude_official_impl = v['claude_official_implementation'] if claude else None
-    claude_official_solo = solo and (claude_review or claude_official_impl is not None)
+    official_solo = solo and (subscription or claude_review or claude_official_impl is not None)
     if v['channel'] == 'qoder' and v['host'] != 'codex': raise CheckError('Qoder 暂不支持 Claude 主模型')
-    if not claude_official_solo:
+    if not official_solo:
         validate_review_destination(v)
         # The save preview may read credential files, including both subscription slots.
         check_values = {k: val for k, val in v.items() if k not in OPTIONAL_SAVE_KEYS}
@@ -438,7 +456,7 @@ def local(store, source=None):
     direct_implementation = v['direct_implementation'] if active_implementation and v['implementation_provider'] == 'custom_api' else None
     if claude_official_impl and not claude_token_impl:
         direct_implementation = claude_official_impl
-    api_review = not claude_official_solo and v['channel'] in ('qwen', services.OFFICIAL_CHANNEL)
+    api_review = not official_solo and v['channel'] in ('qwen', services.OFFICIAL_CHANNEL)
     if claude_review and api_review and not store.credential_status(*review_slot(v))[0]:
         raise CheckError('没有找到可解析的评审服务凭证')
     if implementation or claude_token_impl:
@@ -458,7 +476,7 @@ def local(store, source=None):
     names = {v['host']}
     if api_review:
         names.add(review_executor(v))
-    elif not claude_official_solo and not (claude_official_impl and v['channel'] == 'same-family'):
+    elif not official_solo and not (claude_official_impl and v['channel'] == 'same-family'):
         names.add('qodercli' if v['channel'] == 'qoder' else 'codex')
     if qoder_implementation:
         names.add('qodercli')
@@ -568,7 +586,8 @@ def qoder_evidence(status, manifest):
 def real(store, source=None, timeout=None):
     snapshot = store.read()
     v = snapshot['values']
-    claude_review = claude_official_review_selected(v)
+    subscription = guard_qwen_token_plan(v)
+    claude_review = not subscription and claude_official_review_selected(v)
     if v['channel'] == 'qoder' and v['host'] != 'codex': raise CheckError('Qoder 暂不支持 Claude 主模型')
     if v['mode'] == 'solo': raise CheckError('solo 模式停用交叉评审')
     agy = v['host'] == 'agy'

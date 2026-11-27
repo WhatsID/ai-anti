@@ -137,6 +137,37 @@ class ImplementationTests(unittest.TestCase):
                 self.assertFalse(status['completed'])
                 self.assertIsNone(status['actual_model'])
 
+    def test_qwen_token_plan_host_implementation_prepares_only_in_linked_worktree(self):
+        linked = self.agy_token_plan_fixture()
+        for relay, prepare in (('claude', self.claude_prepare), ('agy', self.agy_prepare)):
+            with self.subTest(relay=relay):
+                self.config[relay + '_relay'] = {'implementation': {
+                    'provider': 'qwen_token_plan', 'model': 'qwen4-max',
+                }}
+                self.path.write_text(json.dumps(self.config))
+                for provider in (None, 'token_plan', 'qwen_token_plan'):
+                    flags = ('--provider', provider, '--model', 'qwen4-max') if provider else ()
+                    name = f'{relay}-subscription-{provider}'
+                    run = prepare(linked, name, *flags)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    for record in ('status.json', 'manifest.json'):
+                        status = json.loads((self.root / name / record).read_text())
+                        self.assertEqual((status['provider'], status['requested_model'], status['wire_api']),
+                                         ('token_plan', 'qwen4-max', 'responses'))
+                        self.assertEqual(status['route_provider'], 'qwen_token_plan')
+                run = prepare(self.workspace, f'{relay}-main-tree')
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn('linked Git worktree', run.stderr)
+                for provider in ('codex', 'qoder'):
+                    run = prepare(linked, f'{relay}-wrong-{provider}', '--provider', provider)
+                    self.assertEqual(run.returncode, 2, run.stderr)
+                if relay == 'claude':
+                    run = prepare(linked, 'claude-vendor-override', '--provider', 'custom_api')
+                    self.assertEqual(run.returncode, 2, run.stderr)
+                    self.assertIn('--provider must match', run.stderr)
+        with self.assertRaisesRegex(ConfigError, 'codex_relay.implementation_provider'):
+            resolve(self.config, self.workspace, 'qwen_token_plan')
+
     def test_claude_official_implementation_rejects_overrides_and_main_tree(self):
         linked = self.agy_token_plan_fixture()
         token = dict(provider='official_api', service='token_plan', model='qwen4-max')

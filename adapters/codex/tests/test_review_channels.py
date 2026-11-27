@@ -9,9 +9,84 @@ import tempfile
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'skills/claude-review/scripts'))
 from ai_anti_config import ConfigError
-from review_channels import resolve, child_environment
+from review_channels import resolve, child_environment, evidence
 
 class CredentialKeys(unittest.TestCase):
+    def test_token_plan_review_routes_preserve_service_and_report_selection(self):
+        qwen = dict(model='fixture',
+                    responses_base_url='https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1')
+        for relay in ('claude', 'codex', 'agy'):
+            for channel in ('qwen_token_plan', 'official_api'):
+                with self.subTest(relay=relay, channel=channel):
+                    legacy = channel == 'official_api'
+                    selection = dict(model='qwen4-max')
+                    if legacy:
+                        selection['service'] = 'token_plan'
+                    if relay == 'agy':
+                        fields = dict(review=dict(selection, provider=channel))
+                    elif legacy:
+                        fields = dict(official_review=selection, review_channel=channel)
+                    else:
+                        fields = dict(qwen_token_plan_review=selection, review_channel=channel)
+                    config = {'plugins': {'qwen': qwen}, relay + '_relay': fields}
+                    explicit = None if relay == 'codex' else channel
+                    result = evidence(resolve(config, explicit, None, Path('/offline'), {}, relay=relay))
+                    expected = dict(channel='qwen', service='token_plan', requested_model='qwen4-max',
+                                    executor='codex', model_evidence='requested_only',
+                                    route_channel=channel, legacy_selection=legacy)
+                    self.assertEqual({key: result[key] for key in expected}, expected)
+
+    def test_claude_review_tiers_are_independent_and_reject_duplicate_subscription(self):
+        channels = ['qwen_token_plan', 'official_api']
+        legacy = dict(service='token_plan', model='qwen4-max')
+        vendor = dict(service='qwen', model='qwen4-max')
+        config = {'review': {'channels': channels},
+                  'claude_relay': {'official_review': legacy,
+                                   'qwen_token_plan_review': {'model': 'qwen4-max'}},
+                  'plugins': {'qwen': {
+                      'model': 'fixture',
+                      'responses_base_url': 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1'}}}
+
+        def choose(channel):
+            return resolve(config, channel, None, Path('/offline'), {}, relay='claude')
+
+        for channel in channels:
+            with self.subTest(channel=channel), self.assertRaisesRegex(ConfigError, '冲突'):
+                choose(channel)
+        config['review']['channels'] = ['qwen_token_plan']
+        self.assertEqual(choose('qwen_token_plan')['service'], 'token_plan')
+        config['review']['channels'] = ['official_api']
+        config['claude_relay']['qwen_token_plan_review'] = {'service': 'unexpected'}
+        self.assertEqual(choose('official_api')['service'], 'token_plan')
+        config['review']['channels'] = channels
+        config['claude_relay']['official_review'] = vendor
+        config['claude_relay']['qwen_token_plan_review'] = {'model': 'qwen4-max'}
+        self.assertEqual(choose('qwen_token_plan')['service'], 'token_plan')
+        self.assertEqual(choose('official_api')['service'], 'qwen')
+        config['review']['channels'] = 'official_api'
+        with self.assertRaisesRegex(ConfigError, r'review\.channels'):
+            choose('official_api')
+
+    def test_subscription_schema_and_agy_channel_must_match(self):
+        for choice in ({'model': 'qwen4-max', 'service': 'token_plan'},
+                       {'model': 'qwen4-max', 'base_url': 'https://fixture.invalid'},
+                       {'model': 'qwen4-max', 'credential_key': 'fixture'},
+                       {'model': 'unsupported'}):
+            for relay in ('claude', 'codex'):
+                key = relay + '_relay'
+                with self.subTest(relay=relay, choice=choice), self.assertRaisesRegex(ConfigError, 'qwen_token_plan_review'):
+                    resolve({key: {'qwen_token_plan_review': choice}}, 'qwen_token_plan',
+                            None, Path('/offline'), {}, relay=relay)
+        for provider, selected in (('qwen_token_plan', {'model': 'qwen4-max'}),
+                                   ('official_api', {'service': 'qwen', 'model': 'qwen4-max'})):
+            other = 'official_api' if provider == 'qwen_token_plan' else 'qwen_token_plan'
+            config = {'agy_relay': {'review': dict(selected, provider=provider)}}
+            with self.subTest(provider=provider), self.assertRaisesRegex(ConfigError, 'requires.*' + provider):
+                resolve(config, other, None, Path('/offline'), {}, relay='agy')
+        config = {'agy_relay': {'review': dict(provider='qwen_token_plan', model='qwen4-max', effort='high')}}
+        with self.assertRaisesRegex(ConfigError, 'unknown keys.*effort'):
+            resolve(config, None, None, Path('/offline'), {}, relay='agy')
+
     def test_slots_missing_and_legacy(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -157,6 +232,15 @@ class ClaudeOfficialReview(unittest.TestCase):
                 result, out = self.run_review(f'reject-{index}', '--prepare-only', *flags)
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn(message, result.stderr)
+                self.assertFalse(out.exists())
+
+    def test_claude_subscription_missing_exits_before_running_or_reading_credentials(self):
+        for service in ('token_plan', 'qwen'):
+            with self.subTest(service=service):
+                self.write_config(official_review=dict(service=service, model='qwen4-max'))
+                result, out = self.run_review('missing-' + service, '--channel', 'qwen_token_plan')
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn('claude_relay.qwen_token_plan_review is not configured', result.stderr)
                 self.assertFalse(out.exists())
 
     def test_claude_official_fake_cli_plan_and_candidate_diff_receipts(self):

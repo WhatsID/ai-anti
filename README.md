@@ -308,9 +308,10 @@ Everything above is enough for daily use. This section covers four further needs
 Codex, implementing with a cheaper model, getting a second opinion on an existing problem analysis, and
 editing settings in a GUI. Skip it if none apply.
 
-- **Codex-led path** (when you mainly work in Codex). An explicit `--channel claude|qwen|qoder|official_api` takes
-  precedence over `codex_relay.review_channel`. The official channel uses the saved Token Plan or
-  vendor Responses selection. The legacy Qwen channel can run through Claude CLI
+- **Codex-led path** (when you mainly work in Codex). An explicit `--channel claude|qwen|qoder|qwen_token_plan|official_api` takes
+  precedence over `codex_relay.review_channel`. `qwen_token_plan` uses the saved subscription model,
+  and `official_api` uses the vendor selection or an existing `service: token_plan` configuration.
+  The legacy Qwen channel can run through Claude CLI
   or Codex CLI's Responses executor (`codex_relay.qwen_executor`, `plugins.qwen.responses_base_url`).
   The Claude-led executor is configured separately through `claude_relay.qwen_executor`. Usage and version pins: the
   [codex-relay skill](adapters/codex/skills/codex-relay/SKILL.md) and

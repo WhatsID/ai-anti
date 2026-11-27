@@ -40,6 +40,66 @@ class CheckTests(unittest.TestCase):
         link.symlink_to(checkout / AGY_PLUGIN, target_is_directory=True)
         return link
 
+    def test_active_subscription_stops_app_checks_before_credentials_or_cli(self):
+        store = Store(self.root)
+        self.agy_link(store, ROOT)
+        channel = 'qwen_token_plan'
+        selection = {'model': 'qwen4-max'}
+        route = dict(selection, provider=channel)
+        cases = (
+            ('claude', {'review': {'channels': [channel, 'codex']},
+                        'claude_relay': {'qwen_token_plan_review': selection}}),
+            ('claude', {'claude_relay': {'implementation': route}}),
+            ('codex', {'codex_relay': {'review_channel': channel, 'qwen_token_plan_review': selection}}),
+            ('agy', {'agy_relay': {'review': route}}),
+            ('agy', {'agy_relay': {'implementation': route}}),
+        )
+        atomic(store.paths['secrets'], b'{}')
+        read_bytes = Path.read_bytes
+
+        def read_config_only(path):
+            self.assertNotEqual(path, store.paths['secrets'])
+            return read_bytes(path)
+
+        def version(argv, cwd, log):
+            Path(log).write_text('agy 1.0.18\n')
+            return 0
+
+        for host, config in cases:
+            with self.subTest(host=host, config=config):
+                atomic(store.paths['ai'], json.dumps(dict(config, desktop={'primary_host': host})).encode())
+                with patch.object(Path, 'read_bytes', read_config_only), \
+                     patch.object(store, 'outputs') as outputs, patch.object(store, 'credential_status') as credentials, \
+                     patch('checks.discover', side_effect=lambda name: name) as discover, \
+                     patch('checks.run', side_effect=version) as run:
+                    for check in (checks.local, checks.real):
+                        with self.assertRaisesRegex(checks.CheckError, 'qwen_token_plan 通道的 App 检测待 B2'):
+                            check(store, ROOT)
+                    for mocked in (outputs, credentials, discover, run):
+                        mocked.assert_not_called()
+                    atomic(store.paths['ai'], json.dumps(dict(config, desktop={'primary_host': host},
+                                                              relay={'default_mode': 'solo'})).encode())
+                    with patch('checks.planning_version', return_value=('fixture', 'fixture')):
+                        self.assertEqual(checks.local(store, ROOT)['state'], 'passed')
+                    discover.assert_called_once_with(host)
+                    self.assertEqual(run.call_args.args[0], [host, '--version'])
+                    outputs.assert_not_called()
+                    credentials.assert_not_called()
+                    with self.assertRaisesRegex(checks.CheckError, 'solo'):
+                        checks.real(store, ROOT)
+
+    def test_claude_subscription_fallback_does_not_block_first_tier_detection(self):
+        store = Store(self.root)
+        atomic(store.paths['ai'], json.dumps({
+            'review': {'channels': ['codex', 'qwen_token_plan', 'official_api', 'same-family']},
+            'claude_relay': {'qwen_token_plan_review': {'model': 'qwen4-max'},
+                             'official_review': {'service': 'kimi', 'model': 'kimi-k3'}},
+        }).encode())
+        with patch('checks.discover', side_effect=lambda name: name) as discover, \
+             patch('checks.run', return_value=0):
+            self.assertEqual(checks.local(store, ROOT)['state'], 'passed')
+        self.assertEqual({item.args[0] for item in discover.call_args_list}, {'claude', 'codex'})
+
     def test_claude_official_missing_review_stops_local_and_real_before_preflight(self):
         store = Store(self.root)
         atomic(store.paths['ai'], json.dumps({

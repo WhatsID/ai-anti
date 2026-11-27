@@ -49,6 +49,26 @@ class ProblemReviewTests(unittest.TestCase):
             '--config-base', str(self.root), *args], cwd=self.root, env=self.env, capture_output=True, timeout=20)
         self.assertEqual(process.returncode == 0, success, process.stdout.decode() + process.stderr.decode())
         return output
+
+    def test_claude_host_rejects_explicit_subscription_and_implicitly_uses_legacy_qwen(self):
+        self.config()
+        path = self.home / '.config/ai-anti/config.json'
+        config = json.loads(path.read_text())
+        config['codex_relay'] = {'review_channel': 'qwen_token_plan',
+                                 'qwen_token_plan_review': {'model': 'qwen4-max'}}
+        path.write_text(json.dumps(config))
+        out = self.root / 'explicit-subscription'
+        result = subprocess.run([sys.executable, str(ENTRY), '--bundle', str(self.bundle), '--out', str(out),
+                                 '--host', 'claude', '--channel', 'qwen_token_plan'],
+                                cwd=self.root, env=self.env, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('qwen_token_plan requires the Codex host', result.stderr)
+        self.assertFalse(out.exists())
+        self.assertFalse(self.audit.exists())
+        output = self.run_review('--host', 'claude')
+        status = json.loads((output / 'status.json').read_text())
+        self.assertEqual((status['channel'], status['requested_model']), ('qwen', 'qwen3.8-max'))
+        self.assertNotIn('route_channel', status)
     def test_two_stages_are_fresh_and_blind(self):
         output=self.run_review('--channel','claude')
         calls=[json.loads(line) for line in self.audit.read_text().splitlines()]

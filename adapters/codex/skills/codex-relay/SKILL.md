@@ -134,8 +134,11 @@ Before implementation, invoke the resolved `claude-review` `plan` entry with
 the selected existing review materials and project scale, preserving the complete
 implementation scope in the plan. Resolve the channel from explicit user instructions,
 otherwise `codex_relay.review_channel` (default `claude`); invalid configuration stops.
-For `official_api`, omit `--channel` to use the saved route or explicitly pass `--channel official_api`.
-The entry uses `codex_relay.official_review` for the fixed Responses endpoint and selected model.
+For `qwen_token_plan` or `official_api`, omit `--channel` to use the saved route or pass the tier explicitly.
+`qwen_token_plan` reads the model-only `codex_relay.qwen_token_plan_review`.
+`official_api` reads `codex_relay.official_review` for metered vendors and accepts the old
+`service: token_plan` selection. Check `route_channel` and disclose `legacy_selection: true`
+as the old configuration spelling. The separate tiers keep the subscription and vendor choices independent.
 An explicit `--channel qwen` selects the legacy Qwen profile and uses `plugins.qwen.model`.
 Claude defaults to Opus; Fable requires explicit `--model fable`. This is the real
 two-stage review, and neither path automatically falls back. Require `status.json: completed`, `manifest.json: mode=plan`, complete

@@ -21,6 +21,7 @@
   },
   "claude_relay": {
     "official_review": null,
+    "qwen_token_plan_review": null,
     "qwen_executor": "claude",
     "implementation": {"provider": "codex", "model": "gpt-6.2-sol",
                        "effort": "high"},
@@ -35,6 +36,7 @@
   },
   "codex_relay": {
     "review_channel": "claude",
+    "qwen_token_plan_review": null,
     "secondary_model": null,
     "qwen_executor": "claude",
     "implementation_provider": "codex",
