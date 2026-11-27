@@ -441,4 +441,5 @@
 - [ ] 低｜**收敛 solo 本地检查的凭证查找** — Claude 主模型在 `solo`、首档 `official_api`、子代理实施配置组合下，App 本地检查可能查找旧 Qwen 凭证。该路径不发起评审。｜来源：第 1 轮方案评审 #10
 - [ ] 低｜**补充中英文主 README 的 Claude 官方路由说明** — 从主 README 指向配置方式及原生会话验证矩阵。｜来源：第 1 轮方案评审 #14
 - [ ] 中｜**二期实现 App 界面和检测** — 为 Claude 主模型补充官方评审与实施的服务及型号选择、状态显示和本地及真实检测。｜来源：用户第 3 轮范围裁决
-- [ ] 中｜**阶段 B 完成 Claude Code 原生会话验收** — 获用户单独确认额度消耗后，用合成仓库逐项完成核心 18 项（7 评审 + 11 实施）的正式运行和独立验收。Token Plan `qwen3.8-max` 评审作为可选第 19 项单列。[模型路由验证](MODEL_ROUTE_VALIDATION.zh-CN.md)｜来源：第 1 轮方案评审 #1、#9
+- [x] 中｜**阶段 B 完成 Claude Code 原生会话验收** — 获用户单独确认额度消耗后，用合成仓库逐项完成核心 18 项（7 评审 + 11 实施）的正式运行和独立验收。Token Plan `qwen3.8-max` 评审作为可选第 19 项单列。[模型路由验证](MODEL_ROUTE_VALIDATION.zh-CN.md)｜来源：第 1 轮方案评审 #1、#9 2026-11-27 完成：核心 17/18（Kimi `kimi-k3.1-pro` 评审协议阻塞），可选第 19 项通过。
+- [ ] 中｜**Kimi `kimi-k3.1-pro` 官方评审的空文本消息** — 2026-11-27 Claude 宿主两次复测（含用户指示的第三次运行）均复现：模型在首次读取材料前输出空文本，Codex CLI 0.169.1 把它带进下一次 Responses 请求，Kimi 返回 `Invalid request: text content is empty`。评估在 Codex 配置层规避空助手消息，或错峰复测后补登记。[模型路由验证](MODEL_ROUTE_VALIDATION.zh-CN.md)｜来源：阶段 B 原生会话验收

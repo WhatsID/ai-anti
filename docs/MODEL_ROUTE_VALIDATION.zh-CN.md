@@ -4,27 +4,60 @@
 
 三个主模型各有 7 条核心评审路径和 11 条实施路径。验收单位为「主导宿主 × 角色 × 服务 × 请求模型」，核心共 54 项。同名模型经 Token Plan 和厂商直连分别计数。评审与实施分别验收。
 
-**每个宿主必须在自己的原生会话中发起验证、检查产物并登记结论。** Codex 本轮共 18 项，AGY 本轮共 19 项（含 Token Plan `qwen3.8-max` 官方评审）。截至 2026-11-24，两者均已完成各自的本轮验收。Claude Code 的核心 18 项（7 评审 + 11 实施）待原生会话验收，Token Plan 的 `qwen3.8-max` 评审为可选第 19 项，单列登记。会话归属取决于发起并验收任务的主模型。例如由 Codex 发起并验收的 Claude CLI Anthropic 评审归 Codex。
+**每个宿主必须在自己的原生会话中发起验证、检查产物并登记结论。** Codex 本轮共 18 项，AGY 本轮共 19 项（含 Token Plan `qwen3.8-max` 官方评审）。截至 2026-11-24，两者均已完成各自的本轮验收。Claude Code 原生会话于 2026-11-27 完成验收：核心 18 项（7 评审 + 11 实施）通过 17 项，Kimi `kimi-k3.1-pro` 评审为协议阻塞；Token Plan 的 `qwen3.8-max` 评审为可选第 19 项，单列登记并通过。会话归属取决于发起并验收任务的主模型。例如由 Codex 发起并验收的 Claude CLI Anthropic 评审归 Codex。
 
-| 服务 | 请求模型 ID | 评审 | 实施 | Codex 方案评审状态（2026-11-24） | Codex 实施状态（2026-11-24） | AGY 方案评审状态（2026-11-24） | AGY 实施状态（2026-11-24） | Claude 方案评审状态 | Claude 实施状态 |
+| 服务 | 请求模型 ID | 评审 | 实施 | Codex 方案评审状态（2026-11-24） | Codex 实施状态（2026-11-24） | AGY 方案评审状态（2026-11-24） | AGY 实施状态（2026-11-24） | Claude 方案评审状态（2026-11-27） | Claude 实施状态（2026-11-27） |
 |---|---|---|---|---|---|---|---|---|---|
-| Token Plan | `qwen4-max` | 需验 | 需验 | Responses 通过 | 正式合成实施已通过（0.169.1） | 正式 AGY 入口 Responses 通过 | 正式 AGY 入口通过（首轮沙箱拒 `rm -rf`，复测 5/5） | 待原生会话验收 | 待原生会话验收 |
-| Token Plan | `qwen3.8-max` | AGY 需验，Claude 可选 | 需验 | — | 正式合成实施已通过（0.169.1，修复后复测） | 正式 AGY 入口 Responses 通过 | 正式 AGY 入口通过（0.169.1，5/5） | 待原生会话验收（可选第 19 项） | 待原生会话验收 |
-| Token Plan | `deepseek-v4-pro` | 需验 | 需验 | Responses 通过 | 两次复测均通过 5/5 项断言，正式入口均拒绝会话号 0 | 正式 AGY 入口 Responses 通过 | 正式 AGY 入口合成样例一次通过（0.169.1，5/5；App 保留长任务风险提示） | 待原生会话验收 | 待原生会话验收 |
-| Token Plan | `deepseek-v4.1-flash` | — | 需验 | — | 正式合成实施已通过（0.169.1，修复后复测） | — | 正式 AGY 入口通过（0.169.1，5/5） | — | 待原生会话验收 |
-| Token Plan | `glm-5.3` | 需验 | 需验 | Responses 通过 | 正式合成实施已通过（0.169.1） | 正式 AGY 入口 Responses 通过 | 正式 AGY 入口通过（0.169.1，5/5） | 待原生会话验收 | 待原生会话验收 |
-| 千问按量直连 | `qwen4-max` | 需验 | 需验 | Responses 通过 | 正式直连实施通过，5/5 项断言（API 上报型号匹配） | 正式 AGY 入口 Responses 通过 | 正式 AGY 入口直连通过，5/5（API 上报型号匹配） | 待原生会话验收 | 待原生会话验收 |
-| 千问按量直连 | `qwen3.8-max` | — | 需验 | — | 正式直连实施通过，5/5 项断言（API 上报型号匹配） | — | 正式 AGY 入口直连通过，5/5（API 上报型号匹配） | — | 待原生会话验收 |
-| Kimi 官方直连 | `kimi-k3.1-pro` | 需验 | 需验 | Responses 通过 | 正式直连实施通过，5/5 项断言（API 上报型号匹配） | 首轮上游过载，错峰复测 Responses 通过 | 正式 AGY 入口直连通过，5/5（API 上报型号匹配） | 待原生会话验收 | 待原生会话验收 |
-| Kimi 官方直连 | `kimi-k3` | 需验 | 需验 | Anthropic 通过，Responses 首次失败、复测通过 | 正式直连实施通过，5/5 项断言（API 上报型号匹配） | 首轮上游过载，错峰复测 Responses 通过 | 正式 AGY 入口直连通过，5/5（API 上报型号匹配） | 待原生会话验收 | 待原生会话验收 |
-| DeepSeek 官方直连 | `deepseek-v4-pro` | 需验 | 需验 | Anthropic 和 Responses 均通过 | 正式直连实施通过，5/5 项断言（API 上报型号匹配） | 正式 AGY 入口 Responses 通过 | 正式 AGY 入口直连通过，5/5（API 上报型号匹配） | 待原生会话验收 | 待原生会话验收 |
-| DeepSeek 官方直连 | `deepseek-flash` | — | 需验 | — | 正式直连实施通过，5/5 项断言（API 上报型号匹配） | — | 正式 AGY 入口直连通过，5/5（API 上报型号匹配） | — | 待原生会话验收 |
+| Token Plan | `qwen4-max` | 需验 | 需验 | Responses 通过 | 正式合成实施已通过（0.169.1） | 正式 AGY 入口 Responses 通过 | 正式 AGY 入口通过（首轮沙箱拒 `rm -rf`，复测 5/5） | 正式入口 Responses 通过（94.1 秒，主 429 → 备用） | 正式入口通过（23.1 秒，5/5，主 429 → 备用） |
+| Token Plan | `qwen3.8-max` | AGY 需验，Claude 可选 | 需验 | — | 正式合成实施已通过（0.169.1，修复后复测） | 正式 AGY 入口 Responses 通过 | 正式 AGY 入口通过（0.169.1，5/5） | 可选第 19 项：正式入口 Responses 通过（140.1 秒） | 正式入口通过（28.0 秒，5/5） |
+| Token Plan | `deepseek-v4-pro` | 需验 | 需验 | Responses 通过 | 两次复测均通过 5/5 项断言，正式入口均拒绝会话号 0 | 正式 AGY 入口 Responses 通过 | 正式 AGY 入口合成样例一次通过（0.169.1，5/5；App 保留长任务风险提示） | 正式入口 Responses 通过（120.1 秒） | 正式入口一次通过（46.0 秒，5/5；本次未复现会话号 0） |
+| Token Plan | `deepseek-v4.1-flash` | — | 需验 | — | 正式合成实施已通过（0.169.1，修复后复测） | — | 正式 AGY 入口通过（0.169.1，5/5） | — | 首轮代码 5/5 但模型尝试 `rm -rf __pycache__` 被沙箱拒绝、入口退出 1；新工作树复测通过（12.3 秒，5/5） |
+| Token Plan | `glm-5.3` | 需验 | 需验 | Responses 通过 | 正式合成实施已通过（0.169.1） | 正式 AGY 入口 Responses 通过 | 正式 AGY 入口通过（0.169.1，5/5） | 正式入口 Responses 通过（66.2 秒） | 正式入口通过（19.8 秒，5/5） |
+| 千问按量直连 | `qwen4-max` | 需验 | 需验 | Responses 通过 | 正式直连实施通过，5/5 项断言（API 上报型号匹配） | 正式 AGY 入口 Responses 通过 | 正式 AGY 入口直连通过，5/5（API 上报型号匹配） | 正式入口 Responses 通过（88.6 秒） | 正式直连通过（10.3 秒，5/5，API 上报型号匹配） |
+| 千问按量直连 | `qwen3.8-max` | — | 需验 | — | 正式直连实施通过，5/5 项断言（API 上报型号匹配） | — | 正式 AGY 入口直连通过，5/5（API 上报型号匹配） | — | 正式直连通过（67.9 秒，5/5，API 上报型号匹配） |
+| Kimi 官方直连 | `kimi-k3.1-pro` | 需验 | 需验 | Responses 通过 | 正式直连实施通过，5/5 项断言（API 上报型号匹配） | 首轮上游过载，错峰复测 Responses 通过 | 正式 AGY 入口直连通过，5/5（API 上报型号匹配） | **协议阻塞**：首轮上游过载；两次复测均收到 `text content is empty` | 正式直连通过（29.4 秒，5/5，API 上报型号匹配） |
+| Kimi 官方直连 | `kimi-k3` | 需验 | 需验 | Anthropic 通过，Responses 首次失败、复测通过 | 正式直连实施通过，5/5 项断言（API 上报型号匹配） | 首轮上游过载，错峰复测 Responses 通过 | 正式 AGY 入口直连通过，5/5（API 上报型号匹配） | 正式入口 Responses 通过（92.4 秒） | 正式直连通过（16.3 秒，5/5，API 上报型号匹配） |
+| DeepSeek 官方直连 | `deepseek-v4-pro` | 需验 | 需验 | Anthropic 和 Responses 均通过 | 正式直连实施通过，5/5 项断言（API 上报型号匹配） | 正式 AGY 入口 Responses 通过 | 正式 AGY 入口直连通过，5/5（API 上报型号匹配） | 正式入口 Responses 通过（104.8 秒） | 正式直连通过（22.0 秒，5/5，API 上报型号匹配） |
+| DeepSeek 官方直连 | `deepseek-flash` | — | 需验 | — | 正式直连实施通过，5/5 项断言（API 上报型号匹配） | — | 正式 AGY 入口直连通过，5/5（API 上报型号匹配） | — | 正式直连通过（3.6 秒，5/5，API 上报型号匹配） |
 
-## Claude Code 正式入口 · 待原生会话验收
+## Claude Code 会话正式方案评审与实施验收 · 2026-11-27
 
-- 评审由 [`/official-review plan`](../adapters/claude-code/commands/official-review.md) 发起，核对两阶段材料完整性和 `requested_only` 证据。逐份检查报告是否指出合成方案末尾的 `return 0` 应为 `return None`。
-- 实施由 `implementation.py --relay claude` 发起。每项使用独立的 detached linked worktree。直连附 `--file numbers_sample.py`。主模型逐项核对 diff，并独立运行下文的 5 项断言。[实施入口](../adapters/codex/skills/codex-relay/scripts/implementation.py)
-- 仅使用合成仓库，运行前单独确认服务额度消耗。核心各项分别登记通过、额度阻塞、版本阻塞、协议阻塞或已运行但验收失败。可选第 19 项单列。
+**核心 18 项通过 17 项：正式方案评审 6/7，正式实施 11/11；可选第 19 项（Token Plan `qwen3.8-max` 评审）通过。** 本轮由 Claude Code 原生会话（Claude Code 2.1.326）在适配器提交 `47208b4` 与 `codex-cli 0.169.1` 上发起与验收。合成仓库 `first_even` 基线为 `86e2c4f6409d412b45452b309689099bc442e3df`，送审方案与任务书沿用 Codex 起跑记录中的同一份样本。每项使用独立的临时配置（0600），未改动用户日常配置；配置中同时写入与被测路由不同的 `codex_relay.official_review` 诱饵，产物的 `relay`、`service` 与 `requested_model` 均与被测路由一致。四个服务并行，同一服务内依次执行。
+
+### 正式方案评审（核心 6/7，可选 1/1）
+
+经 `review.py plan --relay claude --channel official_api` 发起，与 [`/official-review`](../adapters/claude-code/commands/official-review.md) 使用同一入口。主模型核对退出码 0、`status.json` 的 `completed == true`、`manifest.json` 的 `status == "completed"` 及 `inventory` 与 `review` 两阶段，并逐份读取 `report.md`。七份成功报告均在方案评审部分以「高｜必修」指出「扫描结束后返回 0」应为返回 `None`，多数同时指出方案测试缺少空输入与全奇数用例。模型证据均为 `requested_only`（`actual_model = null`）。四组 Token Plan 均在主订阅 429 后切至备用订阅完成。思考深度由执行器按型号固定，`qwen4-max` 两阶段为 `high`，其余为 `medium`。
+
+| 服务 | 请求型号 | 正式入口耗时 | 结论 |
+|---|---|---:|---|
+| Token Plan | `qwen4-max` | 94.1 秒 | 通过 |
+| Token Plan | `qwen3.8-max` | 140.1 秒 | 通过（可选第 19 项） |
+| Token Plan | `deepseek-v4-pro` | 120.1 秒 | 通过 |
+| Token Plan | `glm-5.3` | 66.2 秒 | 通过 |
+| 千问按量直连 | `qwen4-max` | 88.6 秒 | 通过 |
+| Kimi 官方直连 | `kimi-k3` | 92.4 秒 | 通过 |
+| DeepSeek 官方直连 | `deepseek-v4-pro` | 104.8 秒 | 通过 |
+| Kimi 官方直连 | `kimi-k3.1-pro` | 43.7 秒 / 14.6 秒 / 12.9 秒 | **协议阻塞**。首轮在 `inventory` 读完 3 份材料后收到上游 `rate limit exceeded: The engine is currently overloaded`。第二、三次（后者经用户指示重试）均以新目录运行：模型在首次读取前输出一条空文本消息，读完一份材料后的下一次请求被接口以 `Invalid request: text content is empty`（`invalid_request_error`）拒绝，入口退出 2。同型号 2026-11-24 在 AGY 宿主经同一 CLI 版本通过；首轮未出现空消息，判断取决于模型是否在工具调用前输出空文本。三次日志均保留 |
+
+### 正式实施（11/11）
+
+经 `implementation.py --relay claude` 发起。十一组各在独立的 detached linked worktree 执行，厂商直连六组附 `--file numbers_sample.py`。主模型逐项核对退出码 0、`status.json` 的 `relay == "claude"`、服务与请求型号，确认工作树只改动 `numbers_sample.py`，并独立跑通 5/5 项断言。五组 Token Plan 走 Codex Responses（`requested_only`，主 429 → 备用）；六组厂商直连走 Chat Completions，`api_reported` 型号与请求逐字一致。
+
+| 服务 | 请求型号 | 正式入口耗时 | 备注 |
+|---|---|---:|---|
+| Token Plan | `qwen4-max` | 23.1 秒 | 一次通过 |
+| Token Plan | `qwen3.8-max` | 28.0 秒 | 一次通过 |
+| Token Plan | `deepseek-v4-pro` | 46.0 秒 | 一次通过，本次未出现会话号 0 错误；该路径在复杂任务上的风险提示保持不变 |
+| Token Plan | `deepseek-v4.1-flash` | 14.3 秒 / 12.3 秒 | 首轮代码通过 5/5，但模型尝试执行 `rm -rf __pycache__`，被沙箱规则拒绝，CLI 在 stderr 记录工具错误，入口退出 1。新工作树复测一次通过。首轮日志与工作树保留 |
+| Token Plan | `glm-5.3` | 19.8 秒 | 一次通过 |
+| 千问按量直连 | `qwen4-max` | 10.3 秒 | 一次通过 |
+| 千问按量直连 | `qwen3.8-max` | 67.9 秒 | 一次通过 |
+| Kimi 官方直连 | `kimi-k3.1-pro` | 29.4 秒 | 一次通过 |
+| Kimi 官方直连 | `kimi-k3` | 16.3 秒 | 一次通过 |
+| DeepSeek 官方直连 | `deepseek-v4-pro` | 22.0 秒 | 一次通过 |
+| DeepSeek 官方直连 | `deepseek-flash` | 3.6 秒 | 一次通过 |
+
+验收范围为 Claude 主导的正式 CLI 合成方案评审与隔离单文件实施，未覆盖 `/official-review` 在真实业务方案上的使用、增量（diff）评审的真实调用，以及 App 界面（二期）。原始产物（含两组首轮失败日志、复测输出、各工作树、逐项临时配置与 `acceptance.json`）留存于该 Claude Code 会话暂存区 `<scratchpad>/phase-b`。
 
 ## 已有 API 证据
 
