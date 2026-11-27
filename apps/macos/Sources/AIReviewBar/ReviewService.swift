@@ -80,6 +80,14 @@ enum ReviewService {
         default: return id
         }
     }
+    static func directTitle(_ id: String) -> String {
+        switch id {
+        case "qwen": return "千问 API"
+        case "kimi": return "Kimi API"
+        case "deepseek": return "DeepSeek API"
+        default: return id
+        }
+    }
     static func serviceGroup(_ service: Binding<String>, preferred: String?) -> Binding<String> {
         Binding(get: {
             vendors.contains(service.wrappedValue) ? directGroup : service.wrappedValue

@@ -200,7 +200,7 @@ class DesktopContract(unittest.TestCase):
         self.assertIn('TextField("评审服务地址（Responses）", text: $model.draft.responsesBaseURL, axis: .vertical)', review_body)
         for body in (review_body, implementation_body):
             self.assertLess(body.index('Text(ReviewService.title("qoder")).tag("qoder")'),
-                            body.index('Text(ReviewService.title(ReviewService.directGroup)).tag(ReviewService.directGroup)'))
+                            body.index('Text("API 直连").tag(ReviewService.directGroup)'))
         self.assertIn('Text(verbatim: baseURL + "/responses")', review_body)
         executor_field = review_body.split('field("评审执行器")', 1)[1].split('field("评审模型ID")', 1)[0]
         self.assertIn('selection: .constant(model.draft.channel)', executor_field)
@@ -808,7 +808,7 @@ for event in [
         self.assertIn('Text(ReviewService.title("custom_api")).tag("custom_api")', review)
         vendors = view.split('private func vendorPicker', 1)[1].split('private func vendorAuthentication', 1)[0]
         self.assertIn('ForEach(ReviewService.vendors', vendors)
-        self.assertIn('ReviewService.vendorTitle(id)', vendors)
+        self.assertIn('ReviewService.directTitle(id)', vendors)
         self.assertNotIn('custom_api', vendors)
         self.assertIn('|| model.draft.missingOfficialReview)', review)
         self.assertIn('2026-11-27 验收中遇到协议阻塞，可改用 kimi-k3', review)

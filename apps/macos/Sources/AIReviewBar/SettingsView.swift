@@ -174,7 +174,7 @@ struct SettingsView: View {
         field("服务提供方") {
             Picker("服务提供方", selection: selection) {
                 ForEach(ReviewService.vendors, id: \.self) { id in
-                    Text(ReviewService.vendorTitle(id)).tag(id)
+                    Text(ReviewService.directTitle(id)).tag(id)
                 }
             }
         }
@@ -302,11 +302,11 @@ struct SettingsView: View {
                     ServiceSettingsGroup("评审服务", summary: SettingsSummary.review(model.draft), isExpanded: $reviewExpanded) {
                         Picker("评审服务", selection: model.reviewServiceSelection) {
                             if model.draft.host == "claude" || model.draft.host == "agy" { Text("Codex").tag("codex") }
-                            Text(ReviewService.title("token_plan")).tag("token_plan")
+                            Text("千问 Token Plan").tag("token_plan")
                             if model.draft.host == "codex" {
                                 Text(ReviewService.title("qoder")).tag("qoder")
                             }
-                            Text(ReviewService.title(ReviewService.directGroup)).tag(ReviewService.directGroup)
+                            Text("API 直连").tag(ReviewService.directGroup)
                             if model.draft.host != "agy" { Text(ReviewService.title("custom_api")).tag("custom_api") }
                             if model.reviewFamily == ReviewService.legacyQwenTokenPlan {
                                 Text(ReviewService.title(ReviewService.legacyQwenTokenPlan)).tag(ReviewService.legacyQwenTokenPlan)
@@ -419,9 +419,9 @@ struct SettingsView: View {
                             } else {
                                 Text("Codex 原生代理").tag("codex")
                             }
-                            Text(ReviewService.title("token_plan")).tag("token_plan")
+                            Text("千问 Token Plan").tag("token_plan")
                             if model.draft.host == "codex" { Text(ReviewService.title("qoder")).tag("qoder") }
-                            Text(ReviewService.title(ReviewService.directGroup)).tag(ReviewService.directGroup)
+                            Text("API 直连").tag(ReviewService.directGroup)
                             if selectedImplementationService == ReviewService.officialChannel {
                                 Text(ReviewService.title(ReviewService.officialChannel)).tag(ReviewService.officialChannel)
                             }
