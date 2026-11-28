@@ -107,7 +107,7 @@ model_services（version=1、active_api、固定 token_plan/custom_api profiles�
 下评审可选「CLI 默认」，实施需要指定模型。订阅路由保存 `{provider: "qwen_token_plan", model}`，
 API 直连保存 `{provider: "official_api", service, model}`。同一草稿可在订阅和厂商间切换并保留各自选择，保存只写所选路由。
 
-- 官方评审共 8 个模型，使用上面的共享目录与 Codex CLI Responses。
+- 评审使用上面的共享目录：订阅 4 个型号、API 直连 4 个型号，均经 Codex CLI Responses。
 - Token Plan 实施提供 `glm-5.3`、`qwen4-max`、`qwen3.8-max`、`deepseek-v4-pro` 和
   `deepseek-v4.1-flash`。选择 `deepseek-v4-pro` 时显示正式实施复测未通过的提示。
 - 厂商直连实施提供千问 `qwen4-max`、`qwen3.8-max`，Kimi `kimi-k3.1-pro`、`kimi-k3`，
