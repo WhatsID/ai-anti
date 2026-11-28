@@ -222,12 +222,13 @@ Credentials live outside the repository, e.g. `~/.config/ai-anti/secrets.json`.
 | Key | Meaning | Default |
 |-----|---------|---------|
 | `relay.default_mode` | Global relay mode | `rules` |
-| `review.channels` | Review channel order for the Claude-led path | `["codex", "same-family"]` |
+| `review.channels` | Review channel order for the Claude-led path; may include `codex`, `qwen_token_plan` (Qwen subscription), `official_api` (vendor API), plugin names and `same-family` | `["codex", "same-family"]` |
+| `claude_relay.qwen_token_plan_review` / `claude_relay.official_review` | Selections for the two built-in cross-model tiers: `{"model": …}` for the subscription, `{"service": "qwen\|kimi\|deepseek", "model": …}` for a vendor API | none (tier unavailable) |
 | `review.codex_model` | Reviewer model for Claude-led `/codex-review` | Codex CLI default |
 | `review.codex_effort` / `review.codex_high_risk_effort` | Reasoning effort for standard / high-risk reviews | CLI default / standard effort |
 | `review.timeout` / `review.idle_timeout` | Total / idle timeout for external CLI reviews (seconds) | 1800 / 900 |
 | `defaults.deployment_scale` | Deployment scale passed to reviewers when a project declares none | not declared |
-| `claude_relay.implementation` | Let Codex implement in an isolated worktree on the Claude-led path, e.g. `{"provider":"codex","model":"…","effort":"high"}` | implementer subagent |
+| `claude_relay.implementation` | Let an external model implement in an isolated worktree on the Claude-led path: Codex `{"provider":"codex","model":"…","effort":"high"}`, the Qwen subscription `{"provider":"qwen_token_plan","model":"…"}`, or a vendor API `{"provider":"official_api","service":"…","model":"…"}` | implementer subagent |
 | `claude_relay.dual_plan` | Opt-in AGY dual planning on the Claude-led path; `/disable-dual-plan` turns it off for a session | off |
 | `agy_relay.review` / `agy_relay.implementation` / `agy_relay.dual_plan` | AGY-led review, implementation and dual planning | see template |
 | `codex_relay.review_channel` | Reviewer on the Codex-led path | `claude` |
@@ -304,10 +305,17 @@ Verified reviewer models: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md#实测�
 
 ## Advanced
 
-Everything above is enough for daily use. This section covers four further needs: working mainly in
+Everything above is enough for daily use. This section covers further needs: bringing subscription or vendor models into the Claude-led path, working mainly in
 Codex, implementing with a cheaper model, getting a second opinion on an existing problem analysis, and
 editing settings in a GUI. Skip it if none apply.
 
+- **Claude-led subscription and vendor API routes** (to bring the Qwen subscription or vendor models such as Kimi and
+  DeepSeek into review or implementation). Add `qwen_token_plan` and `official_api` to `review.channels`;
+  [`/official-review`](adapters/claude-code/commands/official-review.md) calls each tier. When both tiers are listed,
+  the legacy `official_api + service: token_plan` form is rejected. Implementation sources are listed under
+  `claude_relay.implementation` above. The subscription can switch to a backup account on quota exhaustion, and
+  vendor API implementation needs an authorized file list. Verified scope:
+  [model route validation](docs/MODEL_ROUTE_VALIDATION.zh-CN.md).
 - **Codex-led path** (when you mainly work in Codex). An explicit `--channel claude|qwen|qoder|qwen_token_plan|official_api` takes
   precedence over `codex_relay.review_channel`. `qwen_token_plan` uses the saved subscription model,
   and `official_api` uses the vendor selection or an existing `service: token_plan` configuration.
@@ -333,7 +341,7 @@ editing settings in a GUI. Skip it if none apply.
   the Codex side, run `./install.sh --with-codex` first to install the skill. Git is not required. See
   [docs/BUG_REVIEW.md](docs/BUG_REVIEW.md).
 - **macOS menu bar app** (if you prefer not to edit JSON by hand). The optional [menu bar app](apps/macos/README.md) edits default models,
-  review channels and relay mode, and runs local checks; business reviews still start from the CLI
+  review and implementation services and relay mode, and runs local checks; business reviews still start from the CLI
   entries. See [the product notes](docs/MACOS_REVIEW_APP.md).
 
 ## Compatibility

@@ -191,12 +191,13 @@ cd ~/ai-anti
 | 键 | 含义 | 默认 |
 |----|------|------|
 | `relay.default_mode` | 全局协作模式 | `rules` |
-| `review.channels` | Claude 主导时的评审通道顺序 | `["codex", "same-family"]` |
+| `review.channels` | Claude 主导时的评审通道顺序，可含 `codex`、`qwen_token_plan`（千问订阅）、`official_api`（厂商 API）、插件名与 `same-family` | `["codex", "same-family"]` |
+| `claude_relay.qwen_token_plan_review` / `claude_relay.official_review` | 两个内置跨模型档各自的选择：订阅为 `{"model": …}`，厂商 API 为 `{"service": "qwen\|kimi\|deepseek", "model": …}` | 无（该档不可用） |
 | `review.codex_model` | Claude 主导 `/codex-review` 的评审模型 | Codex CLI 默认 |
 | `review.codex_effort` / `review.codex_high_risk_effort` | 常规任务 / 高风险任务的评审思考深度 | CLI 默认 / 同常规档 |
 | `review.timeout` / `review.idle_timeout` | 外部 CLI 评审的总超时 / 空闲超时（秒） | 1800 / 900 |
 | `defaults.deployment_scale` | 项目未声明时，传给评审方的部署规模 | 未声明 |
-| `claude_relay.implementation` | Claude 主导时改由 Codex 在隔离工作树实施，如 `{"provider":"codex","model":"…","effort":"high"}` | implementer 子代理 |
+| `claude_relay.implementation` | Claude 主导时改由外部模型在隔离工作树实施：Codex `{"provider":"codex","model":"…","effort":"high"}`、千问订阅 `{"provider":"qwen_token_plan","model":"…"}` 或厂商 API `{"provider":"official_api","service":"…","model":"…"}` | implementer 子代理 |
 | `claude_relay.dual_plan` | Claude 主导时可选 AGY 双方案规划；`/disable-dual-plan` 可在会话内临时关闭 | 关闭 |
 | `agy_relay.review` / `agy_relay.implementation` / `agy_relay.dual_plan` | AGY 主导的评审、实施与双方案规划 | 见模板 |
 | `codex_relay.review_channel` | Codex 主导时的评审通道 | `claude` |
@@ -266,9 +267,13 @@ Responses 执行器（另配 `plugins.qwen.responses_base_url`）。Claude 主�
 
 ## 进阶
 
-以上内容已经够日常使用。本节面向这几种需求：主要用 Codex 干活、想用更便宜的模型做实施、想对已有的
+以上内容已经够日常使用。本节面向这几种需求：Claude 主导时接入订阅或厂商模型、主要用 Codex 干活、想用更便宜的模型做实施、想对已有的
 问题分析再要一份第二意见，或者想用图形界面改配置。用不到可以跳过。
 
+- **Claude 主导的订阅与厂商 API 路由**（想让千问订阅或 Kimi、DeepSeek 等厂商模型参与评审或实施时）：把 `qwen_token_plan`、`official_api` 排进 `review.channels`，
+  由 [`/official-review`](adapters/claude-code/commands/official-review.md) 按档调用；两档同列时不能再用旧写法 `official_api + service: token_plan`。
+  实施来源见上表 `claude_relay.implementation`。订阅额度耗尽时可切换到备用账号，厂商直连实施须提供获准写入的文件清单。
+  实测范围见 [模型路由验证](docs/MODEL_ROUTE_VALIDATION.zh-CN.md)。
 - **Codex 主导的路径**（主要用 Codex 干活时）：`--channel claude|qwen|qoder|qwen_token_plan|official_api` 优先于 `codex_relay.review_channel`。
   `qwen_token_plan` 使用独立的订阅型号选择，`official_api` 使用厂商选择并兼容 `service: token_plan` 的旧写法。
   原有 Qwen 通道可以选 Claude CLI 或 Codex CLI 的 Responses 执行器
@@ -282,7 +287,7 @@ Responses 执行器（另配 `plugins.qwen.responses_base_url`）。Claude 主�
   意见，不会自动修改代码。复核方缺省取自 `codex_relay.review_channel`。Codex 可以使用官方通道，Claude Code 继续使用原有通道。
   Codex 侧需要先运行 `./install.sh --with-codex` 才会装上这个技能。不要求 Git。见
   [docs/BUG_REVIEW.md](docs/BUG_REVIEW.md)。
-- **macOS 菜单栏工具**（不想手改 JSON 配置时）：可选的 [菜单栏应用](apps/macos/README.md)，用来编辑默认模型、评审通道、
+- **macOS 菜单栏工具**（不想手改 JSON 配置时）：可选的 [菜单栏应用](apps/macos/README.md)，用来编辑默认模型、评审与实施服务、
   协作模式并做本地检测；业务评审仍从 CLI 入口发起。见 [产品说明](docs/MACOS_REVIEW_APP.md)。
 
 ## 兼容性

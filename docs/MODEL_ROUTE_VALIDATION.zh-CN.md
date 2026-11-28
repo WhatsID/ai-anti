@@ -73,6 +73,17 @@
 
 产物位于同一暂存区 `<scratchpad>/official-live`。模板第 4 项需按 `manifest.sources` 记录的分块路径重组冻结材料，直接读取原路径不存在，措辞可在后续维护时写得更具体。
 
+## Claude 独立订阅通道 `qwen_token_plan` 实测 · 2026-11-28
+
+方案 B1 把千问订阅拆成独立通道 `qwen_token_plan` 后，由 Claude Code 原生会话（Claude Code 2.1.326、`codex-cli 0.169.1`）各做一次真实评审与实施，确认新写法经正式入口生效。两次均在主订阅返回 429（额度用尽）后切至备用订阅完成，模型证据为 `requested_only`。
+
+| 角色 | 入口与配置 | 核对 | 结论 |
+|---|---|---|---|
+| 增量评审 | 按 [`/official-review`](../adapters/claude-code/commands/official-review.md) 模板预检用户配置的 `claude_relay.qwen_token_plan_review`（`qwen4-max`，`legacy_selection = false`），以 `review.py diff --relay claude --channel qwen_token_plan` 评审方案 B2 的 16 个改动文件；候选为基于 `865248c` 的 detached 工作树 | 退出 0；`status.json` 与 `manifest.json` 的 `route_channel == "qwen_token_plan"`、`legacy_selection == false`、`service == "token_plan"`；按分块重组的 `scope-changes.jsonl` 覆盖全部 16 个文件 | 通过（约 5 分钟）。报告 4 条意见均非必修，按 R6 裁决后修正 1 处文档、登记 2 条 |
+| 实施 | 合成仓库基线 `86e2c4f` 的新 detached 工作树；临时配置（0600）`claude_relay.implementation = {"provider": "qwen_token_plan", "model": "qwen4-max"}`，并把 `codex_relay.token_plan_implementation_model` 设为诱饵 `glm-5.3`；`implementation.py --relay claude` | 退出 0，`route_provider == "qwen_token_plan"`、请求型号 `qwen4-max`；提示词、Codex 配置与事件流均不含诱饵型号；工作树只改动 `numbers_sample.py`，主模型独立跑通 5/5 项断言 | 通过（16.3 秒） |
+
+用户日常配置未改动。原始产物位于该会话暂存区 `<scratchpad>/official-review-b2-r1` 与 `<scratchpad>/b2-impl-live`。
+
 ## 已有 API 证据
 
 下表记录 2026-11-24 的真实 API 测试。通过条件为模型通过流式响应请求指定工具、参数正确、收到随机工具结果后准确回传。宿主的材料读取、评审质量、隔离工作树写入和主模型验收另行取证。
