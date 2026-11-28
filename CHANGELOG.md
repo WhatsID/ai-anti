@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.4.0 — 2026-11-28
+
+- AIAnti 0.4.0（构建号 19）：Claude 主模型可在设置中选择、保存和检测千问订阅与厂商 API 的评审及实施服务。
+- Claude 主导新增内置跨模型评审档 `official_api` 与 `/official-review` 命令，`claude_relay.implementation` 支持订阅与厂商直连实施，显式覆盖须与配置一致，失败即停。
+- 接力流程在触发评审前增设理解与思路确认，方案与评审完成后默认停在待实施，获明确授权才进入实施。
+- 在 [模型路由验证](docs/MODEL_ROUTE_VALIDATION.zh-CN.md) 登记 Claude Code 原生会话验收（核心 17/18，Kimi `kimi-k3.1-pro` 评审协议阻塞）及独立订阅通道的真实评审与实施；主 README 补充 Claude 主导的订阅与厂商 API 路由说明。
 - 新增独立的千问订阅通道 `qwen_token_plan`。AIAnti 支持三个主模型选择和检测订阅评审，以及 Claude、AGY 选择和本地检查订阅实施。Claude 可将订阅和厂商 API 分别排入评审回退链。设置提示旧版订阅配置，在用户保存时迁移，恢复可还原原始配置。
 - AIAnti 为 Claude 主模型新增订阅（千问 Token Plan）与官方 API 评审和实施设置，支持保存、回读、本地配置检查和评审合成检测。旧 `qwen` 订阅保留独立回显，主动切换才更新评审首档。三个主模型统一服务名称，Claude 的 `solo` 官方路由本地检查仅探测 Claude CLI。
 

@@ -807,8 +807,8 @@ for event in [
         self.assertNotIn('model.menuHost(', app)
         self.assertIn('"$source_dir/backend/agy_relay.py"', build)
         self.assertIn('"$source_dir/backend/relay_routes.py"', build)
-        self.assertIn('<key>CFBundleVersion</key><string>18</string>', build)
-        self.assertIn('<key>CFBundleShortVersionString</key><string>0.3.11</string>', build)
+        self.assertIn('<key>CFBundleVersion</key><string>19</string>', build)
+        self.assertIn('<key>CFBundleShortVersionString</key><string>0.4.0</string>', build)
 
     def test_subscription_settings_offer_models_and_keep_migration_save_separate(self):
         sources = ROOT / 'apps/macos/Sources/AIReviewBar'
