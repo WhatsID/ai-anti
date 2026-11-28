@@ -38,6 +38,24 @@ def parse(ai, error):
             'codex_defaults': routes.parse_codex_defaults(relay.get('codex_defaults'), KEY, error)}
 
 
+def normalize_route(route):
+    if routes.is_official(route) and routes.uses_token_plan(route):
+        return dict(provider=routes.QWEN_TOKEN_PLAN_PROVIDER, model=route['model'])
+    return route
+
+
+def migrate_legacy(ai, error):
+    try:
+        stored = parse(ai, error)
+    except error:
+        return
+    for role in routes.ROLES:
+        route = stored[role]
+        normalized = normalize_route(route)
+        if normalized != route:
+            ai[KEY][role] = normalized
+
+
 def _target(changes, role, current, error):
     route_key, model_key = 'agy_' + role + '_route', 'agy_' + role + '_model'
     if route_key in changes:
@@ -45,7 +63,7 @@ def _target(changes, role, current, error):
             raise error(route_key + ' 与 ' + model_key + ' 不能同时提交')
         if not isinstance(changes[route_key], dict):
             raise error(route_key + ' 必须为对象')
-        return parse_route(changes[route_key], role, error)
+        return normalize_route(parse_route(changes[route_key], role, error))
     if model_key not in changes:
         return current
     model = changes[model_key]

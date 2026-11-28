@@ -59,7 +59,7 @@ Qwen 使用现有正式 `review.py diff --channel qwen` 全部门禁；Codex 需
 
 安装取得官方当前版本，具体工作流的实测版本见兼容性说明。版本显示仅确认 CLI 可执行并返回可识别版本号。
 
-三种主模型的评审共用同一目录。「订阅（千问 Token Plan）」提供 `qwen4-max`、`qwen3.8-max`、`deepseek-v4-pro`、`glm-5.3`。「官方 API」下先选厂商，再选模型：千问按量（`qwen4-max`）、Kimi（`kimi-k3.1-pro`、`kimi-k3`）或 DeepSeek（`deepseek-v4-pro`）。这些路由的评审使用 Codex CLI Responses，地址只读。`kimi-k3.1-pro` 官方评审在 2026-11-27 验收中遇到协议阻塞，可改用 `kimi-k3`。
+三种主模型的评审共用同一目录。「订阅（千问 Token Plan）」走独立 `qwen_token_plan` 通道，提供 `qwen4-max`、`qwen3.8-max`、`deepseek-v4-pro`、`glm-5.3`。「API 直连」提供千问按量（`qwen4-max`）、Kimi（`kimi-k3.1-pro`、`kimi-k3`）和 DeepSeek（`deepseek-v4-pro`）。这些路由经 Codex CLI 使用固定 Responses 地址。`kimi-k3.1-pro` 官方评审在 2026-11-27 验收中遇到协议阻塞，可改用 `kimi-k3`。
 
 Claude 和 Codex 评审的顶层「自定义 API」走共享的旧 `qwen` 通道，可手填地址和模型。Codex 主模型的 Qoder 仍固定 Kimi-K3.1-Pro（`kmodel_latest`）。已有其他路由及目录外配置保留显示。各宿主实测范围见 [模型路由验证](../../docs/MODEL_ROUTE_VALIDATION.zh-CN.md)。
 
@@ -75,13 +75,15 @@ Claude 首选 Codex 或官方路由且回退含 `qwen` 时，如旧通道的 Res
 
 ### Claude 主模型的评审和实施
 
-选择订阅或官方 API 评审会将 `official_api` 移到 `review.channels` 首位，并写入 `claude_relay.official_review = {service, model}`。旧 `qwen` 订阅首选回显「已有配置：旧 qwen 通道（订阅）」。显式选择订阅后才切换评审首档。首档为 `official_api` 却未选服务时，界面显示「未配置（官方路由）」，选好服务后才可编辑型号。
+选择订阅评审将 `qwen_token_plan` 移到 `review.channels` 首位，并保存 `claude_relay.qwen_token_plan_review = {model}`。API 直连评审将 `official_api` 移到首位，选择保存在 `claude_relay.official_review = {service, model}`。两档的选择独立保存。旧 `qwen` 订阅首选回显「已有配置：旧 qwen 通道（订阅）」。显式选择订阅后才切换评审首档。订阅首档缺少型号时显示「未配置」，可直接补选，官方首档缺少选择时可先选厂商。
 
-从 `["codex","qwen","same-family"]` 切到订阅或官方 API，顺序变为 `["official_api","codex","qwen","same-family"]`。再切回 Codex 得到 `["codex","official_api","qwen","same-family"]`，Codex 失败后会先尝试上次所选官方路由。若上次保存正是首次切换，可用「恢复上次保存」恢复原链。备份已被后续保存替换时，完整恢复原链需手工调整 `review.channels`。
+从 `["codex","qwen","same-family"]` 选订阅，保存会得到 `["qwen_token_plan","codex","qwen","same-family"]`。随后选 API 直连，`official_api` 会移到首位，订阅留作回退。若上次保存正是首次切换，可用「恢复上次保存」恢复原链。备份已被后续保存替换时，完整恢复原链需手工调整 `review.channels`。
 
-实施可选 Claude Code 实施代理、Codex（指定模型）、订阅或官方 API。后两项写入 `claude_relay.implementation = {provider: "official_api", service, model}`。切回实施代理只移除实施节，保留评审选择。订阅实施与 AGY 共用五个型号和 Responses 双槽，官方 API 实施用厂商的 Chat Completions 端点。「检查配置」按路由验证端点、凭证和所需 CLI 版本。Claude 在 `solo` 下配置官方评审首档或官方实施时只探测 Claude CLI。「测试评审模型」使用隔离合成材料，结果标明服务与请求模型，实施只覆盖本地检查。
+实施可选 Claude Code 实施代理、Codex（指定模型）、订阅或 API 直连。`claude_relay.implementation` 在订阅时保存 `{provider: "qwen_token_plan", model}`，在 API 直连时保存 `{provider: "official_api", service, model}`。订阅实施与 AGY 共用五个型号和 Responses 双槽，厂商实施使用 Chat Completions。设置草稿在订阅和厂商之间切换时保留各自型号，保存时只写当前实施路由。切回实施代理只移除实施节。「检查配置」按路由验证端点、凭证和 CLI 版本。`solo` 下配置官方或订阅路由时只探测 Claude CLI。「测试评审模型」使用隔离合成材料，结果标明服务与请求模型。
 
-旧 API 通道沿用 Claude 与 Codex 共享的服务、模型和凭证配置，两种协议地址独立。Codex 中新选的官方评审由 `codex_relay.review_channel=official_api` 和 `codex_relay.official_review={service,model}` 记录。其模型选择独立于共享 API 和实施。切换执行模型会保留已存密钥。千问新草稿预填官方两种协议地址，自定义留空。取消放弃全部服务与主导工具草稿，保存失败保留草稿，保存仅影响下次调用。菜单栏下拉显示当前配置（主模型、评审服务、实施服务、协作模式各一行）、设置与退出，读取或保存出错时另显示一行错误；具体设置在设置窗口中修改，不保存空地址。
+Codex 的订阅评审保存 `codex_relay.review_channel = "qwen_token_plan"` 和 `codex_relay.qwen_token_plan_review = {model}`。API 直连保存 `review_channel = "official_api"` 和 `official_review = {service, model}`。两项选择独立于彼此、共享旧 API 和实施。旧 API 通道沿用 Claude 与 Codex 共享的服务、模型和凭证配置，两种协议地址独立。切换执行模型会保留已存密钥。取消放弃草稿，保存失败保留草稿，保存仅影响下次调用。菜单栏显示已保存的主模型、评审服务、实施服务与协作模式。
+
+设置检测到旧版 `official_api + service: token_plan` 时会提示迁移。无需更改其他选项即可点击「保存」。保存前仍可检测旧路由，读取和后台轮询不会写入配置。「恢复上次保存」会原样恢复旧写法。旧插件通道 `qwen` 保留原路由，Codex 在该通道使用订阅时可通过改选评审型号切入独立通道。
 
 认证动作默认为保留；更换后输入非空新密钥，空输入仍保留；清除须显式选择并保存。密钥按服务写入 secrets.json 的 model_services.token_plan.value / model_services.custom_api.value，0600受限明文。清除删除该服务应用管理槽的值、清空其凭证路径并切换为独立键，防止外部旧密钥复活；不删除外部文件，也不删除 legacy tokenplan.value。首次加载只查文件 stat，不读取密钥正文，因此“发现凭证文件”不表示已配置或已登录。动作通过独立 secret_actions 请求传递，不写入公共 values、argv 或日志。
 
@@ -102,7 +104,8 @@ model_services（version=1、active_api、固定 token_plan/custom_api profiles�
 
 在菜单栏或设置中选择 AGY，保存为 `desktop.primary_host = "agy"`。主模型 ID 由 AGY 设置管理。
 评审与独立实施分别保存在 `agy_relay.review` 和 `agy_relay.implementation`。原生 `provider: "codex"`
-下评审可选「CLI 默认」，实施需要指定模型。切到 `provider: "official_api"` 后按 `service` 和 `model` 选择。
+下评审可选「CLI 默认」，实施需要指定模型。订阅路由保存 `{provider: "qwen_token_plan", model}`，
+API 直连保存 `{provider: "official_api", service, model}`。同一草稿可在订阅和厂商间切换并保留各自选择，保存只写所选路由。
 
 - 官方评审共 8 个模型，使用上面的共享目录与 Codex CLI Responses。
 - Token Plan 实施提供 `glm-5.3`、`qwen4-max`、`qwen3.8-max`、`deepseek-v4-pro` 和

@@ -29,7 +29,8 @@ class StoreTests(unittest.TestCase):
         atomic(self.store.paths[key], value if isinstance(value,bytes) else json.dumps(value).encode())
     def save(self, **changes):
         snap = self.snapshot()
-        v = {k: val for k, val in snap['values'].items() if k not in agy_relay.CHANGE_KEYS}
+        omitted = {*agy_relay.CHANGE_KEYS, 'claude_qwen_token_plan_review', 'qwen_token_plan_review'}
+        v = {k: val for k, val in snap['values'].items() if k not in omitted}
         v.update(changes)
         return self.store.save(v, snap['fingerprints'])
 
@@ -45,8 +46,9 @@ class StoreTests(unittest.TestCase):
         for route in (subscription, token, qwen, subscription):
             values = self.save(channel=route['provider'], agy_review_route=route,
                                agy_implementation_route=route)['values']
-            self.assertEqual(values['agy_review_route'], route)
-            self.assertEqual(values['agy_implementation_route'], route)
+            expected = subscription if route == token else route
+            self.assertEqual(values['agy_review_route'], expected)
+            self.assertEqual(values['agy_implementation_route'], expected)
             self.assertEqual(values['agy_review_model'], '')
             self.assertEqual(values['agy_implementation_model'], '')
             self.assertFalse(values['agy_dual_plan_error'])
@@ -81,6 +83,8 @@ class StoreTests(unittest.TestCase):
                 self.assertEqual(values['qwen_token_plan_review'], codex_review)
                 self.assertEqual(values['claude_implementation_provider'], channel)
                 self.assertEqual(values['claude_implementation_model'], '')
+                self.assertEqual(values['claude_qwen_token_plan_implementation'], {'model': 'deepseek-v4-pro'})
+                self.assertIsNone(values['claude_official_implementation'])
                 self.assertEqual(values['agy_relay']['implementation'], agy['implementation'])
                 omitted = {*agy_relay.CHANGE_KEYS, 'claude_qwen_token_plan_review',
                            'qwen_token_plan_review', 'claude_official_implementation',
@@ -95,6 +99,150 @@ class StoreTests(unittest.TestCase):
                 self.assertEqual(result['review']['channels'], channels)
                 self.assertEqual(saved['values']['mode'], 'force')
                 self.store.restore(saved['fingerprints'])
+                self.assertEqual(self.store.raw('ai'), original)
+
+    def test_legacy_subscription_read_save_restore_all_hosts(self):
+        channel = 'qwen_token_plan'
+        review = dict(service='token_plan', model='qwen4-max')
+        implementation = dict(provider='official_api', service='token_plan', model='deepseek-v4-pro')
+        defaults = {'review': {'effort': 'high'}, 'implementation': {'effort': 'xhigh'}}
+        config = {
+            'review': {'channels': ['official_api', 'codex'], 'extension': {'keep': True}},
+            'claude_relay': {'official_review': review, 'qwen_token_plan_review': {'model': 'glm-5.3'},
+                             'implementation': implementation, 'future': [True], 'qwen_executor': 'codex'},
+            'codex_relay': {'review_channel': 'official_api', 'official_review': dict(review, model='qwen3.8-max'),
+                            'qwen_token_plan_review': {'model': 'glm-5.3'}, 'qwen_executor': 'codex'},
+            'agy_relay': {'review': dict(review, provider='official_api', model='glm-5.3'),
+                          'implementation': implementation, 'codex_defaults': defaults},
+            'future': {'untouched': ['fixture']},
+        }
+        for host in ('claude', 'codex', 'agy'):
+            with self.subTest(host=host):
+                original = json.dumps(dict(config, desktop={'primary_host': host}), indent=3).encode()
+                self.write('ai', original)
+                snapshot = self.snapshot()
+                self.assertEqual(snapshot['values']['channel'], 'official_api')
+                self.assertEqual(snapshot['legacy_selection_sites'], [
+                    'claude_review', 'codex_review', 'claude_implementation', 'agy_review', 'agy_implementation'])
+                self.assertEqual(self.store.raw('ai'), original)
+                omitted = {*agy_relay.CHANGE_KEYS, 'claude_qwen_token_plan_review', 'qwen_token_plan_review'}
+                draft = {key: value for key, value in snapshot['values'].items() if key not in omitted}
+                preview = self.store.outputs(draft, '')
+                self.assertEqual(self.store.raw('ai'), original)
+                self.assertFalse((self.store.desktop / 'last-save.json').exists())
+                self.assertEqual(self.snapshot()['signature'], snapshot['signature'])
+                saved = self.store.save(draft, snapshot['fingerprints'])
+                self.assertEqual(self.store.raw('ai'), preview['ai'])
+                self.assertEqual(saved['legacy_selection_sites'], [])
+                self.assertEqual(saved['values']['channel'], channel)
+                result = json.loads(self.store.raw('ai'))
+                self.assertEqual(result['review'], dict(config['review'], channels=[channel, 'codex']))
+                self.assertEqual(result['claude_relay'], {
+                    'qwen_token_plan_review': {'model': 'qwen4-max'},
+                    'implementation': dict(provider=channel, model='deepseek-v4-pro'),
+                    'future': [True], 'qwen_executor': 'codex'})
+                self.assertEqual(result['codex_relay']['qwen_token_plan_review'], {'model': 'qwen3.8-max'})
+                self.assertEqual(result['codex_relay']['review_channel'], channel)
+                self.assertNotIn('official_review', result['codex_relay'])
+                self.assertEqual(result['agy_relay'], {
+                    'review': dict(provider=channel, model='glm-5.3'),
+                    'implementation': dict(provider=channel, model='deepseek-v4-pro'), 'codex_defaults': defaults})
+                self.assertEqual(result['future'], config['future'])
+                restored = self.store.restore(saved['fingerprints'])
+                self.assertEqual(self.store.raw('ai'), original)
+                self.assertEqual(restored['legacy_selection_sites'], snapshot['legacy_selection_sites'])
+                self.assertEqual(restored['signature'], snapshot['signature'])
+
+    def test_legacy_dormant_reviews_keep_new_keys_and_never_enable_missing_fallback(self):
+        channel = 'qwen_token_plan'
+        old = dict(service='token_plan', model='qwen4-max')
+        new = {'model': 'glm-5.3'}
+        for stored, channels, codex_channel, claude_expected, codex_expected in (
+            ({}, ['codex'], 'claude', {'model': 'qwen4-max'}, {'model': 'qwen4-max'}),
+            ({'qwen_token_plan_review': None}, ['codex'], 'claude', {'model': 'qwen4-max'}, {'model': 'qwen4-max'}),
+            ({'qwen_token_plan_review': new}, ['codex'], 'claude', new, new),
+            ({}, ['codex', channel], 'claude', None, {'model': 'qwen4-max'}),
+            ({'qwen_token_plan_review': new}, ['codex', channel], channel, new, new),
+            ({}, ['codex', 'official_api', 'same-family'], 'claude', {'model': 'qwen4-max'}, {'model': 'qwen4-max'}),
+        ):
+            with self.subTest(stored=stored, channels=channels, codex_channel=codex_channel):
+                self.write('ai', {
+                    'review': {'channels': channels}, 'claude_relay': dict(stored, official_review=old),
+                    'codex_relay': dict(stored, review_channel=codex_channel, official_review=old),
+                })
+                before = self.snapshot()
+                self.assertEqual(before['legacy_selection_sites'], ['claude_review', 'codex_review'])
+                draft = {k: v for k, v in before['values'].items() if k not in {
+                    *agy_relay.CHANGE_KEYS, 'claude_qwen_token_plan_review', 'qwen_token_plan_review'}}
+                saved = self.store.save(draft, before['fingerprints'])
+                config = json.loads(self.store.raw('ai'))
+                self.assertEqual(saved['legacy_selection_sites'], [])
+                self.assertEqual(config['review']['channels'],
+                                 [channel if item == 'official_api' else item for item in channels])
+                for name, expected in (('claude_relay', claude_expected), ('codex_relay', codex_expected)):
+                    self.assertNotIn('official_review', config[name])
+                    if expected is None:
+                        self.assertNotIn('qwen_token_plan_review', config[name])
+                    else:
+                        self.assertEqual(config[name]['qwen_token_plan_review'], expected)
+
+    def test_legacy_review_switch_to_kimi_compares_migrated_first_tier(self):
+        old = dict(service='token_plan', model='qwen4-max')
+        self.write('ai', {'review': {'channels': ['official_api', 'codex']},
+                          'claude_relay': {'official_review': old}})
+        vendor = dict(service='kimi', model='kimi-k3')
+        saved = self.save(claude_official_review=vendor)
+        self.assertEqual(saved['values']['channel'], 'official_api')
+        self.assertEqual(saved['values']['fallback_channels'], ['qwen_token_plan', 'codex'])
+        self.assertEqual(saved['values']['claude_official_review'], vendor)
+        self.assertEqual(saved['values']['claude_qwen_token_plan_review'], {'model': 'qwen4-max'})
+
+    def test_legacy_implementation_only_payload_keeps_agy_review_channel(self):
+        old = dict(provider='official_api', service='token_plan', model='qwen4-max')
+        self.write('ai', {'desktop': {'primary_host': 'agy'},
+                          'agy_relay': {'review': {'provider': 'codex', 'effort': 'high'}, 'implementation': old}})
+        saved = self.save(agy_implementation_route=dict(old, model='deepseek-v4.1-flash'))
+        self.assertEqual(saved['values']['channel'], 'codex')
+        config = json.loads(self.store.raw('ai'))
+        self.assertEqual(config['agy_relay'], {'review': {'provider': 'codex', 'effort': 'high'},
+                                             'implementation': {'provider': 'qwen_token_plan', 'model': 'deepseek-v4.1-flash'}})
+
+    def test_invalid_agy_does_not_block_legacy_review_migration(self):
+        old = dict(service='token_plan', model='qwen4-max')
+        agy = {'review': {'provider': 'invalid'}, 'implementation': dict(old, provider='official_api')}
+        self.write('ai', {'review': {'channels': ['official_api']}, 'claude_relay': {'official_review': old},
+                          'codex_relay': {'review_channel': 'official_api', 'official_review': old}, 'agy_relay': agy})
+        self.assertEqual(self.snapshot()['legacy_selection_sites'], ['claude_review', 'codex_review'])
+        saved = self.save()
+        self.assertEqual(saved['legacy_selection_sites'], [])
+        self.assertTrue(saved['values']['agy_relay_error'])
+        config = json.loads(self.store.raw('ai'))
+        self.assertEqual(config['agy_relay'], agy)
+        self.assertEqual(config['review']['channels'], ['qwen_token_plan'])
+        self.assertEqual(config['codex_relay']['review_channel'], 'qwen_token_plan')
+
+    def test_missing_subscription_review_loads_and_accepts_repair_in_same_save(self):
+        channel = 'qwen_token_plan'
+        for host, key in (('claude', 'claude_qwen_token_plan_review'), ('codex', 'qwen_token_plan_review')):
+            with self.subTest(host=host):
+                config = {'desktop': {'primary_host': host}}
+                if host == 'claude':
+                    config['review'] = {'channels': [channel]}
+                else:
+                    config['codex_relay'] = {'review_channel': channel,
+                                             'official_review': {'service': 'token_plan', 'model': 'qwen4-max'}}
+                self.write('ai', config)
+                original = self.store.raw('ai')
+                self.assertEqual(self.snapshot()['values']['channel'], channel)
+                self.assertIsNone(self.snapshot()['values'][key])
+                with self.assertRaisesRegex(StoreError, host.capitalize() + ' 千问订阅评审服务未配置'):
+                    self.save()
+                self.assertEqual(self.store.raw('ai'), original)
+                selection = {'model': 'glm-5.3'}
+                saved = self.save(**{key: selection})
+                self.assertEqual(saved['values'][key], selection)
+                restored = self.store.restore(saved['fingerprints'])
+                self.assertIsNone(restored['values'][key])
                 self.assertEqual(self.store.raw('ai'), original)
 
     def test_subscription_restore_rejects_untrusted_responses_addresses(self):
@@ -558,13 +706,14 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(snapshot['values']['claude_implementation_model'], '')
         self.assertEqual(snapshot['values']['claude_official_implementation'], dict(service='token_plan', model='qwen4-max'))
         omitted = {*agy_relay.CHANGE_KEYS, 'claude_official_review', 'claude_official_implementation',
-                   'dual_plan_enabled', 'agy_dual_plan_enabled'}
+                   'claude_qwen_token_plan_implementation', 'dual_plan_enabled', 'agy_dual_plan_enabled'}
         swift = {key: value for key, value in snapshot['values'].items() if key not in omitted}
         swift.update(mode='force', host_updates={})
         saved = self.store.save(swift, snapshot['fingerprints'], secret_actions={})
         self.assertEqual(saved['values']['mode'], 'force')
         config = json.loads(self.store.raw('ai'))
-        self.assertEqual(config['claude_relay'], claude)
+        self.assertEqual(config['claude_relay'],
+                         dict(claude, implementation=dict(provider='qwen_token_plan', model='qwen4-max')))
         self.assertEqual(config['review']['channels'], channels)
         self.save(claude_implementation_provider='claude-agent')
         config = json.loads(self.store.raw('ai'))

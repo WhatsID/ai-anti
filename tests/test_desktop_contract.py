@@ -810,6 +810,24 @@ for event in [
         self.assertIn('<key>CFBundleVersion</key><string>18</string>', build)
         self.assertIn('<key>CFBundleShortVersionString</key><string>0.3.11</string>', build)
 
+    def test_subscription_settings_offer_models_and_keep_migration_save_separate(self):
+        sources = ROOT / 'apps/macos/Sources/AIReviewBar'
+        view = (sources / 'SettingsView.swift').read_text()
+        menu = (sources / 'App.swift').read_text()
+        review = view.split('ServiceSettingsGroup("评审服务"', 1)[1].split('ServiceSettingsGroup("实施服务"', 1)[0]
+        implementation = view.split('ServiceSettingsGroup("实施服务"', 1)[1].split('CheckStatusText', 1)[0]
+        self.assertIn('$model.draft.reviewModel, options: model.reviewerOptions', review)
+        self.assertIn('model.draft.activeOfficialReview?.service == "token_plan"', review)
+        self.assertIn('model.draft.claudeImplementationProvider == Draft.qwenTokenPlanChannel', implementation)
+        self.assertNotIn('已有配置：qwen_token_plan', view)
+        self.assertNotIn('field("评审模型") { Text(model.draft.reviewModel', review)
+        self.assertNotIn('if selectedImplementationService == Draft.qwenTokenPlanChannel', implementation)
+        self.assertIn('saved.missingQwenTokenPlanReview ? "未配置" : saved.reviewModel', menu)
+        self.assertIn('if model.legacySelectionMigrationPending', view)
+        self.assertRegex(view, r'Button\("保存", action: model.save\)[^\n]*\n\s*\.disabled\([^\n]*!model.canSave')
+        for label in ('检查配置', '测试评审模型', '恢复上次保存', '取消'):
+            self.assertRegex(view, rf'Button\("{label}"\)[^\n]*(?:\n\s*\.disabled)?[^\n]*model.dirty')
+
     def test_claude_settings_view_binds_official_services_and_missing_states(self):
         sources = ROOT / 'apps/macos/Sources/AIReviewBar'
         view = (sources / 'SettingsView.swift').read_text()

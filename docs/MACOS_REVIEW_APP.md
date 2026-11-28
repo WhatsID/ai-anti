@@ -24,7 +24,8 @@ Claude 保留已有回退列表；Codex 主导仍按现有正式流程失败停�
 |---|---|
 | `~/.config/ai-anti/config.json` | `relay.default_mode`、`review.codex_model`、`desktop.primary_host`、已有 review/codex_relay/plugins.qwen 配置 |
 | `claude_relay.dual_plan`（同一 `config.json`） | Claude 主模型的下拉选项只修改 `enabled`（缺失时为关闭），首次选择 `enable` 时补齐默认配置。选择 `enable` 时下方显示协作方、模型、深度和综合方摘要；失败处置在配置文件中查看和编辑。 |
-| `claude_relay.official_review`、`claude_relay.implementation`（同一 `config.json`） | 官方评审存 `{service, model}` 并将 `official_api` 置于 `review.channels` 首位。官方实施存 `{provider: "official_api", service, model}`。切回 Claude Code 实施代理只移除实施节。 |
+| Claude、Codex 评审（同一 `config.json`） | 订阅存 `claude_relay.qwen_token_plan_review` 或 `codex_relay.qwen_token_plan_review`，形状为 `{model}`，通道为 `qwen_token_plan`。API 直连存对应的 `official_review = {service, model}`，通道为 `official_api`。Claude 将所选通道置于 `review.channels` 首位，Codex 写入 `codex_relay.review_channel`。两个选择分别保留。 |
+| `claude_relay.implementation`（同一 `config.json`） | 订阅存 `{provider: "qwen_token_plan", model}`，API 直连存 `{provider: "official_api", service, model}`。切回 Claude Code 实施代理只移除实施节。 |
 | `agy_relay.dual_plan`（同一 `config.json`） | AGY 主模型下拉只修改 `enabled`，首次启用补齐默认配置并显示只读摘要。默认关闭，协作方固定为 Claude，`model`、`effort` 为 null 时由 CLI 选择，`synthesizer` 默认 `agy`，`on_failure` 默认 `stop`。其余字段在配置文件中编辑。 |
 | `agy_relay`（同一 `config.json`） | Codex 评审和实施的模型 ID 分别写入 `review.model` 和 `implementation.model`，保存保留已有的 `provider` 和 `effort`。空评审模型移除 `review.model`，使用 CLI 默认；移除已保存的实施配置须手工编辑配置。 |
 | Claude `settings.json` | 只改顶层 `model`，保留 permissions、MCP 等 |
@@ -34,7 +35,7 @@ Claude 保留已有回退列表；Codex 主导仍按现有正式流程失败停�
 
 双方案配置无效时，该下拉选项停用并提示对应字段。普通保存保留原配置，恢复按原始字节还原。
 
-Claude 旧 `qwen` 订阅首选回显「已有配置：旧 qwen 通道（订阅）」，手动选择「订阅（千问 Token Plan）」才会切换。首档为 `official_api` 且缺少选择时，界面回显「未配置（官方路由）」，选定服务后才开放型号编辑。
+旧版 `official_api + service: token_plan` 在设置中提示迁移，直接点击「保存」即可更新。保存前可照常读取和检测旧路由，轮询保持只读。「恢复上次保存」还原迁移前的原始字节。Claude 的旧插件 `qwen` 订阅首选仍显示「已有配置：旧 qwen 通道（订阅）」，手动选择订阅才会切换。独立订阅评审缺少型号时显示「未配置」，可直接补选。官方首档缺少选择时可先选择厂商。
 
 从 `["codex","qwen","same-family"]` 切到官方评审时，顺序变为 `["official_api","codex","qwen","same-family"]`。再切回 Codex 会得到 `["codex","official_api","qwen","same-family"]`，Codex 失败后会先回退到上次的官方服务。首次切换仍是最近一次保存时可用「恢复上次保存」回到原链。后续保存替换备份后，完整恢复原链需手工调整 `review.channels`。
 
@@ -44,9 +45,10 @@ Claude 旧 `qwen` 订阅首选回显「已有配置：旧 qwen 通道（订阅�
 | 配置 | 评审 | 实施 |
 |---|---|---|
 | `provider: "codex"` | `model` 可省略，沿用 CLI 默认。可选 `effort` 与 `high_risk_effort`。 | 必须指定 `model`，可选 `effort`。|
-| `provider: "official_api"` | 固定 `service` 和 `model`，使用共享的 8 个官方评审模型。 | Token Plan 通过 Codex CLI Responses 使用 5 个模型，千问、Kimi、DeepSeek 通过固定 Chat Completions 端点使用 6 个模型。 |
+| `provider: "qwen_token_plan"` | `model` 取订阅评审目录的 4 个型号，使用 Codex CLI Responses。 | `model` 取订阅实施目录的 5 个型号，与评审共用 Responses 地址和双槽。 |
+| `provider: "official_api"` | `service` 和 `model` 取千问、Kimi、DeepSeek 的直连评审目录。 | 厂商实施使用固定 Chat Completions 端点，共 6 个型号。 |
 
-AGY 路由使用 CLI 和桌面共用的校验。配置损坏时显示出错字段，阻止切入 AGY 或写入其接力路由。
+AGY 路由使用 CLI 和桌面共用的校验。AGY 评审、实施及 Claude 实施各保存一个路由，草稿内来回切换时保留两侧选择。配置损坏时显示出错字段，阻止切入 AGY 或写入其接力路由。
 其他宿主仍可保存和检测，也可恢复备份原字节。有效 Token Plan 路由保存和恢复时均校验官方
 HTTPS Responses 地址。切离 Codex 时将手工思考深度暂存到 `agy_relay.codex_defaults`，切回时
 恢复并移除已恢复的字段。界面只读显示原生常规深度，保留手工设置的高风险档。

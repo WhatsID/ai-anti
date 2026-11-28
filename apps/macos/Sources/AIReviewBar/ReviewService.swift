@@ -61,7 +61,7 @@ enum ReviewService {
     ]
     static func title(_ id: String) -> String {
         switch id {
-        case "token_plan": return "订阅（千问 Token Plan）"
+        case "token_plan", Draft.qwenTokenPlanChannel: return "订阅（千问 Token Plan）"
         case directGroup: return "官方 API"
         case officialChannel: return "未配置（官方路由）"
         case legacyQwenTokenPlan: return "已有配置：旧 qwen 通道（订阅）"

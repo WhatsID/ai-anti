@@ -72,7 +72,12 @@ struct Draft: Equatable {
             }
         }
     }
-    var activeOfficialReview: RouteSelection? { channel == ReviewService.officialChannel ? hostOfficialReview : nil }
+    var activeOfficialReview: RouteSelection? {
+        if channel == Self.qwenTokenPlanChannel {
+            return RouteSelection(service: "token_plan", model: qwenTokenPlanReviewModels[host] ?? "")
+        }
+        return channel == ReviewService.officialChannel ? hostOfficialReview : nil
+    }
     var service: String { activeOfficialReview?.service ?? (channel == "qwen" ? activeAPI : channel) }
     var reviewFamily: String {
         if host == "claude" && channel == "qwen" && activeAPI == "token_plan" {
@@ -81,23 +86,22 @@ struct Draft: Equatable {
         return service
     }
     var missingOfficialReview: Bool { channel == ReviewService.officialChannel && activeOfficialReview == nil }
+    var missingQwenTokenPlanReview: Bool { channel == Self.qwenTokenPlanChannel && reviewModel.isEmpty }
     var qwenModel: String { get { profile.model } set { profile.model = newValue } }
     var reviewModel: String {
-        get {
-            if channel == Self.qwenTokenPlanChannel { return qwenTokenPlanReviewModels[host] ?? "" }
-            return channel == ReviewService.officialChannel ? activeOfficialReview?.model ?? "" : qwenModel
-        }
+        get { activeOfficialReview?.model ?? (missingOfficialReview ? "" : qwenModel) }
         set {
-            guard channel != Self.qwenTokenPlanChannel else { return }
-            if var selection = activeOfficialReview {
+            if channel == Self.qwenTokenPlanChannel {
+                qwenTokenPlanReviewModels[host] = newValue.isEmpty ? nil : newValue
+            } else if var selection = activeOfficialReview {
                 selection.model = newValue
                 hostOfficialReview = selection
             } else if missingOfficialReview {
                 return
             } else if host == "codex" && channel == "qwen" && activeAPI == "token_plan",
                       ModelCatalog.officialReview["token_plan"]?.contains(newValue) == true {
-                officialReview = RouteSelection(service: "token_plan", model: newValue)
-                channel = ReviewService.officialChannel
+                qwenTokenPlanReviewModels[host] = newValue
+                channel = Self.qwenTokenPlanChannel
             } else {
                 qwenModel = newValue
             }
@@ -112,7 +116,8 @@ struct Draft: Equatable {
     var claudeQwenTokenPlanImplementationModel = ""
     var claudeImplementationService: String {
         get {
-            claudeImplementationProvider == ReviewService.officialChannel
+            if claudeImplementationProvider == Self.qwenTokenPlanChannel { return "token_plan" }
+            return claudeImplementationProvider == ReviewService.officialChannel
                 ? claudeOfficialImplementation?.service ?? ReviewService.officialChannel : claudeImplementationProvider
         }
         set {
@@ -120,8 +125,14 @@ struct Draft: Equatable {
                 claudeImplementationProvider = newValue
                 return
             }
-            let models = newValue == "token_plan" ? ModelCatalog.officialTokenPlanImplementation : ModelCatalog.directImplementation[newValue] ?? []
-            guard let first = models.first else { return }
+            if newValue == "token_plan" {
+                if claudeQwenTokenPlanImplementationModel.isEmpty {
+                    claudeQwenTokenPlanImplementationModel = ModelCatalog.officialTokenPlanImplementation[0]
+                }
+                claudeImplementationProvider = Self.qwenTokenPlanChannel
+                return
+            }
+            guard let first = ModelCatalog.directImplementation[newValue]?.first else { return }
             if claudeOfficialImplementation?.service != newValue {
                 claudeOfficialImplementation = RouteSelection(service: newValue, model: first)
             }
@@ -135,7 +146,8 @@ struct Draft: Equatable {
                 ? claudeOfficialImplementation?.model ?? "" : claudeImplementationModel
         }
         set {
-            if claudeImplementationProvider == ReviewService.officialChannel { claudeOfficialImplementation?.model = newValue }
+            if claudeImplementationProvider == Self.qwenTokenPlanChannel { claudeQwenTokenPlanImplementationModel = newValue }
+            else if claudeImplementationProvider == ReviewService.officialChannel { claudeOfficialImplementation?.model = newValue }
             else if claudeImplementationProvider == "codex" { claudeImplementationModel = newValue }
         }
     }
@@ -158,7 +170,7 @@ struct Draft: Equatable {
     var agyRelayError = ""
     var agyImplementationService: String {
         get {
-            if agyImplementationProvider == Self.qwenTokenPlanChannel { return agyImplementationProvider }
+            if agyImplementationProvider == Self.qwenTokenPlanChannel { return "token_plan" }
             return agyImplementationProvider == ReviewService.officialChannel ? agyOfficialImplementation?.service ?? "codex" : "codex"
         }
         set {
@@ -166,8 +178,14 @@ struct Draft: Equatable {
                 agyImplementationProvider = "codex"
                 return
             }
-            let models = newValue == "token_plan" ? ModelCatalog.agyTokenPlanImplementation : ModelCatalog.directImplementation[newValue] ?? []
-            guard let first = models.first else { return }
+            if newValue == "token_plan" {
+                if agyQwenTokenPlanImplementationModel.isEmpty {
+                    agyQwenTokenPlanImplementationModel = ModelCatalog.agyTokenPlanImplementation[0]
+                }
+                agyImplementationProvider = Self.qwenTokenPlanChannel
+                return
+            }
+            guard let first = ModelCatalog.directImplementation[newValue]?.first else { return }
             if agyOfficialImplementation?.service != newValue {
                 agyOfficialImplementation = RouteSelection(service: newValue, model: first)
             }
@@ -180,7 +198,8 @@ struct Draft: Equatable {
             return agyImplementationProvider == "codex" ? agyImplementationModel : agyOfficialImplementation?.model ?? ""
         }
         set {
-            if agyImplementationProvider == "codex" { agyImplementationModel = newValue }
+            if agyImplementationProvider == Self.qwenTokenPlanChannel { agyQwenTokenPlanImplementationModel = newValue }
+            else if agyImplementationProvider == "codex" { agyImplementationModel = newValue }
             else if agyImplementationProvider == ReviewService.officialChannel { agyOfficialImplementation?.model = newValue }
         }
     }
@@ -203,7 +222,7 @@ struct Draft: Equatable {
         return ["provider": "codex", "model": agyImplementationModel]
     }
     var agyReviewSelectedModel: String {
-        if agyReviewProvider == Self.qwenTokenPlanChannel { return qwenTokenPlanReviewModels["agy"] ?? "" }
+        if agyReviewProvider == Self.qwenTokenPlanChannel { return qwenTokenPlanReviewModels["agy"] ?? "未配置" }
         let selected = agyReviewProvider == "codex" ? agyReviewModel : agyOfficialReview?.model ?? ""
         return selected.isEmpty ? "CLI 默认" : selected
     }
@@ -243,8 +262,9 @@ struct Draft: Equatable {
     var implementationEnabled: Bool { mode != "solo" }
     var implementationModelEnabled: Bool {
         guard implementationEnabled else { return false }
-        if host == "agy" { return agyRelayError.isEmpty && agyImplementationProvider != Self.qwenTokenPlanChannel }
+        if host == "agy" { return agyRelayError.isEmpty }
         return host == "codex" || claudeImplementationProvider == "codex"
+            || claudeImplementationProvider == Self.qwenTokenPlanChannel
             || (claudeImplementationProvider == ReviewService.officialChannel && claudeOfficialImplementation != nil)
     }
     var selectedImplementationService: String {
@@ -341,11 +361,11 @@ struct Draft: Equatable {
          "claude_official_review": claudeOfficialReview?.dictionary as Any? ?? NSNull(),
          "direct_implementation": directImplementation?.dictionary as Any? ?? NSNull(),
          "token_plan_accounts": accountDictionary, "model_services": serviceDictionary, "host": host, "primary_model": primaryModel, "channel": channel, "reviewer_model": reviewerModel, "qwen_model": qwenModel, "secondary_model": secondaryModel, "token_plan_implementation_model": tokenPlanImplementationModel, "implementation_provider": implementationProvider, "mode": mode, "base_url": baseURL, "responses_base_url": responsesBaseURL, "qwen_executor": "codex",
-         "claude_implementation_provider": claudeImplementationProvider,
+         "claude_implementation_provider": claudeImplementationProvider, "claude_implementation_model": claudeImplementationModel,
+         "claude_official_implementation": claudeOfficialImplementation?.dictionary as Any? ?? NSNull(),
          "claude_qwen_executor": "codex", "codex_models": codexModels]
-        if claudeImplementationProvider != Self.qwenTokenPlanChannel {
-            values["claude_implementation_model"] = claudeImplementationModel
-            values["claude_official_implementation"] = claudeOfficialImplementation?.dictionary as Any? ?? NSNull()
+        if claudeImplementationProvider == Self.qwenTokenPlanChannel {
+            values["claude_qwen_token_plan_implementation"] = ["model": claudeQwenTokenPlanImplementationModel]
         }
         return values
     }
@@ -377,6 +397,7 @@ struct Draft: Equatable {
     @Published var canRestore = false
     @Published var fallbacks: [String] = []
     @Published private(set) var executorMigrationPending = false
+    @Published private(set) var legacySelectionMigrationPending = false
     @Published var sources: [String: String] = [:]
     @Published var elapsed = 0
     @Published var checking = false
@@ -422,6 +443,7 @@ struct Draft: Equatable {
         return hosts
     }
     var dirty: Bool { executorMigrationPending || draft != saved || (loaded && currentHosts != savedHosts) }
+    var canSave: Bool { dirty || legacySelectionMigrationPending }
     private var isUntouched: Bool {
         ((draft == baselineDraft && currentHosts == baselineHosts) ||
          (draft == saved && currentHosts == savedHosts)) && !menuSaving
@@ -449,7 +471,8 @@ struct Draft: Equatable {
 
         switch (host, draft.channel) {
         case (.claude, "codex"), (.claude, "qwen"), (.claude, ReviewService.officialChannel),
-             (.codex, "qwen"), (.codex, ReviewService.officialChannel), (.agy, _):
+             (.claude, Draft.qwenTokenPlanChannel), (.codex, "qwen"), (.codex, ReviewService.officialChannel),
+             (.codex, Draft.qwenTokenPlanChannel), (.agy, _):
             add(.codex, "评审")
         case (.claude, "same-family"), (.codex, "claude"):
             add(.claude, "评审")
@@ -474,7 +497,7 @@ struct Draft: Equatable {
 
         if host == .claude {
             if draft.dualPlanEnabled && draft.dualPlanError.isEmpty { add(.agy, "双方案规划") }
-            if claudeFallbacks.contains(where: { ["codex", "qwen", ReviewService.officialChannel].contains($0) }),
+            if claudeFallbacks.contains(where: { ["codex", "qwen", ReviewService.officialChannel, Draft.qwenTokenPlanChannel].contains($0) }),
                !tools.contains(where: { $0.id == .codex }) { add(.codex, "回退评审") }
         } else if host == .agy && draft.agyDualPlanEnabled && draft.agyDualPlanError.isEmpty {
             add(.claude, "双方案规划")
@@ -483,7 +506,8 @@ struct Draft: Equatable {
     }
     var requiredCLINames: [String] { requiredCLIs.map { $0.id.rawValue } }
     var showsReviewAddress: Bool {
-        reviewUsesQwen && draft.channel != ReviewService.officialChannel && !(draft.host == "claude" && draft.channel == "codex")
+        reviewUsesQwen && draft.activeOfficialReview == nil && !draft.missingOfficialReview
+            && !(draft.host == "claude" && draft.channel == "codex")
     }
     var reviewExecutorLabel: String {
         switch draft.channel {
@@ -523,11 +547,14 @@ struct Draft: Equatable {
         return ModelCatalog.options(draft.host, preserving: [defaults[draft.host] ?? "", draft.host == saved.host ? saved.primaryModel : "", draft.primaryModel], emptyLabel: "不修改（沿用当前设置）", codexModels: draft.codexModels)
     }
     var secondaryOptions: [ModelOption] {
-        if (draft.host == "agy" && draft.agyImplementationProvider == ReviewService.officialChannel)
-            || (draft.host == "claude" && draft.claudeImplementationProvider == ReviewService.officialChannel) {
+        let officialProviders = [ReviewService.officialChannel, Draft.qwenTokenPlanChannel]
+        if (draft.host == "agy" && officialProviders.contains(draft.agyImplementationProvider))
+            || (draft.host == "claude" && officialProviders.contains(draft.claudeImplementationProvider)) {
             let service = draft.selectedImplementationService
             let ids = service == "token_plan" ? ModelCatalog.officialTokenPlanImplementation : ModelCatalog.directImplementation[service] ?? []
-            return ids.map { ModelOption(id: $0, label: $0) }
+            let selected = draft.host == "agy" ? draft.agyImplementationSelectedModel : draft.claudeImplementationSelectedModel
+            let unconfigured = service == "token_plan" && selected.isEmpty ? [ModelOption(id: "", label: "未配置")] : []
+            return unconfigured + ids.map { ModelOption(id: $0, label: $0) }
         }
         if draft.host == "agy" {
             return ModelCatalog.options("codex", preserving: [saved.agyImplementationModel, draft.agyImplementationModel],
@@ -563,7 +590,8 @@ struct Draft: Equatable {
                                         emptyLabel: "CLI 默认", codexModels: draft.codexModels)
         }
         if let official = draft.activeOfficialReview {
-            return (ModelCatalog.officialReview[official.service] ?? []).map { ModelOption(id: $0, label: $0) }
+            let unconfigured = draft.missingQwenTokenPlanReview ? [ModelOption(id: "", label: "未配置")] : []
+            return unconfigured + (ModelCatalog.officialReview[official.service] ?? []).map { ModelOption(id: $0, label: $0) }
         }
         if draft.missingOfficialReview { return [ModelOption(id: "", label: "未配置")] }
         let ids = draft.activeAPI == "token_plan" ? (draft.host == "codex" ? ModelCatalog.officialReview["token_plan"] ?? [] : ["qwen4-max", "qwen3.8-max", "deepseek-v4-pro"]) : []
@@ -578,12 +606,19 @@ struct Draft: Equatable {
         guard !busy, loaded, service != reviewFamily else { return }
         if draft.host == "agy" && !draft.agyRelayError.isEmpty { return }
         if ["claude", "codex", "agy"].contains(draft.host), let models = ModelCatalog.officialReview[service], let first = models.first {
-            if draft.hostOfficialReview?.service != service {
-                let profile = draft.host == "claude" && service != "token_plan" ? draft.profile : draft.profiles[service]
-                let legacy = profile?.model ?? ""
-                draft.hostOfficialReview = RouteSelection(service: service, model: models.contains(legacy) ? legacy : first)
+            if service == "token_plan" {
+                if draft.qwenTokenPlanReviewModels[draft.host]?.isEmpty != false {
+                    let profileModel = draft.profiles[service]?.model ?? ""
+                    draft.qwenTokenPlanReviewModels[draft.host] = models.contains(profileModel) ? profileModel : first
+                }
+                draft.channel = Draft.qwenTokenPlanChannel
+            } else {
+                if draft.hostOfficialReview?.service != service {
+                    let legacy = draft.host == "claude" ? draft.profile.model : ""
+                    draft.hostOfficialReview = RouteSelection(service: service, model: models.contains(legacy) ? legacy : first)
+                }
+                draft.channel = ReviewService.officialChannel
             }
-            draft.channel = ReviewService.officialChannel
         } else if ReviewService.api.contains(service) && draft.host != "agy" {
             draft.activeAPI = service
             draft.channel = "qwen"
@@ -885,12 +920,8 @@ struct Draft: Equatable {
         d.directImplementation = RouteSelection(v["direct_implementation"])
         d.claudeImplementationProvider = v["claude_implementation_provider"] as? String ?? "claude-agent"
         d.claudeImplementationModel = text("claude_implementation_model")
-        let claudeImplementation = RouteSelection(v["claude_official_implementation"])
-        if d.claudeImplementationProvider == Draft.qwenTokenPlanChannel {
-            d.claudeQwenTokenPlanImplementationModel = claudeImplementation?.model ?? ""
-        } else {
-            d.claudeOfficialImplementation = claudeImplementation
-        }
+        d.claudeOfficialImplementation = RouteSelection(v["claude_official_implementation"])
+        d.claudeQwenTokenPlanImplementationModel = (v["claude_qwen_token_plan_implementation"] as? [String: String])?["model"] ?? ""
         d.agyReviewModel = text("agy_review_model")
         d.agyImplementationModel = text("agy_implementation_model")
         d.agyRelayError = text("agy_relay_error")
@@ -933,6 +964,7 @@ struct Draft: Equatable {
         if text("qwen_executor") == "claude" { legacyQwenExecutorHosts.insert("codex") }
         if text("claude_qwen_executor") == "claude" { legacyQwenExecutorHosts.insert("claude") }
         executorMigrationPending = !legacyQwenExecutorHosts.isEmpty
+        legacySelectionMigrationPending = (data["legacy_selection_sites"] as? [String])?.isEmpty == false
         saved = d
         // Legacy configurations may only contain the endpoint for one host.
         // Suggest missing Token Plan defaults in the draft; keep the disk snapshot intact.
@@ -974,6 +1006,20 @@ struct Draft: Equatable {
         else { inspect() }
     }
     func save() {
+        for (host, name) in [("claude", "Claude"), ("codex", "Codex"), ("agy", "AGY")] {
+            if currentHosts[host]?.channel == Draft.qwenTokenPlanChannel && draft.qwenTokenPlanReviewModels[host]?.isEmpty != false {
+                setMessage(name + " 千问订阅评审服务未配置", isError: true)
+                return
+            }
+        }
+        if draft.claudeImplementationProvider == Draft.qwenTokenPlanChannel && draft.claudeQwenTokenPlanImplementationModel.isEmpty {
+            setMessage("Claude 千问订阅实施服务未配置", isError: true)
+            return
+        }
+        if draft.agyImplementationProvider == Draft.qwenTokenPlanChannel && draft.agyQwenTokenPlanImplementationModel.isEmpty {
+            setMessage("AGY 千问订阅实施服务未配置", isError: true)
+            return
+        }
         if draft.claudeImplementationProvider == ReviewService.officialChannel && draft.claudeOfficialImplementation == nil {
             setMessage("Claude 官方实施服务未配置", isError: true)
             return
@@ -993,6 +1039,12 @@ struct Draft: Equatable {
             return
         }
         var values = draft.dictionary
+        for (host, key) in [("claude", "claude_qwen_token_plan_review"), ("codex", "qwen_token_plan_review")] {
+            let model = draft.qwenTokenPlanReviewModels[host]
+            if model != saved.qwenTokenPlanReviewModels[host] {
+                values[key] = model.map { ["model": $0] } as Any? ?? NSNull()
+            }
+        }
         if draft.dualPlanEnabled != saved.dualPlanEnabled {
             values["dual_plan_enabled"] = draft.dualPlanEnabled
         }
@@ -1013,7 +1065,11 @@ struct Draft: Equatable {
             guard let original = savedHosts[host] else { continue }
             var fields: [String: String] = [:]
             if edit.primaryModel != original.primaryModel { fields["primary_model"] = edit.primaryModel }
-            if edit.channel != original.channel { fields["channel"] = edit.channel }
+            let officialChanged = host == "claude" ? draft.claudeOfficialReview != saved.claudeOfficialReview
+                : draft.officialReview != saved.officialReview
+            if edit.channel != original.channel || (edit.channel == ReviewService.officialChannel && officialChanged) {
+                fields["channel"] = edit.channel
+            }
             if !fields.isEmpty { updates[host] = fields }
         }
         values["host_updates"] = updates
@@ -1041,7 +1097,7 @@ struct Draft: Equatable {
     }
     private var reviewNeedsSettings: Bool {
         if draft.activeOfficialReview?.service == "token_plan" {
-            return draft.profiles["token_plan"]?.credentialPaths.isEmpty != false
+            return draft.missingQwenTokenPlanReview || draft.profiles["token_plan"]?.credentialPaths.isEmpty != false
         }
         return draft.channel == "qwen" && (draft.qwenModel.isEmpty || draft.responsesBaseURL.isEmpty || draft.profile.credentialPaths.isEmpty)
     }

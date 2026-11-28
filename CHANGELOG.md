@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- 新增独立的千问订阅通道 `qwen_token_plan`，Claude 可将订阅和厂商 API 分别排入评审回退链。三个主模型的正式评审入口以及 Claude、AGY 实施入口支持新写法，保留旧 `official_api + service: token_plan` 配置。AIAnti 只读显示新路由和型号，保存其他设置时保留该路由，检测待 B2。
+- 新增独立的千问订阅通道 `qwen_token_plan`。AIAnti 支持三个主模型选择和检测订阅评审，以及 Claude、AGY 选择和本地检查订阅实施。Claude 可将订阅和厂商 API 分别排入评审回退链。设置提示旧版订阅配置，在用户保存时迁移，恢复可还原原始配置。
 - AIAnti 为 Claude 主模型新增订阅（千问 Token Plan）与官方 API 评审和实施设置，支持保存、回读、本地配置检查和评审合成检测。旧 `qwen` 订阅保留独立回显，主动切换才更新评审首档。三个主模型统一服务名称，Claude 的 `solo` 官方路由本地检查仅探测 Claude CLI。
 
 ## 0.3.11 — 2026-11-24

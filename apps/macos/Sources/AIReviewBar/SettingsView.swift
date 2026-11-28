@@ -42,6 +42,7 @@ enum SettingsSummary {
         switch draft.channel {
         case "qoder": model = "Kimi-K3.1-Pro"
         case "codex": model = draft.reviewerModel.isEmpty ? "CLI 默认" : draft.reviewerModel
+        case Draft.qwenTokenPlanChannel: model = draft.missingQwenTokenPlanReview ? "未配置" : draft.reviewModel
         default: model = draft.reviewModel.isEmpty ? "未指定" : draft.reviewModel
         }
         let protocolDetail = draft.channel == "qwen" || draft.activeOfficialReview != nil ? " · Responses" : ""
@@ -316,7 +317,7 @@ struct SettingsView: View {
                             }
                             if model.draft.channel == "qoder" && model.draft.host == "claude" { Text("已有 Qoder 配置（Claude 主模型暂不支持）").tag("qoder") }
                             if model.draft.channel == "codex" && model.draft.host == "codex" { Text("已有 Codex 配置（此主模型暂不支持）").tag("codex") }
-                            if !["codex", "qwen", "qoder", ReviewService.officialChannel].contains(model.draft.channel) {
+                            if !["codex", "qwen", "qoder", ReviewService.officialChannel, Draft.qwenTokenPlanChannel].contains(model.draft.channel) {
                                 Text(ReviewService.title(model.draft.channel)).tag(model.draft.channel)
                             }
                         }.disabled(isSolo || (model.draft.host == "agy" && !model.draft.agyRelayError.isEmpty))
@@ -324,9 +325,7 @@ struct SettingsView: View {
                         if ReviewService.vendors.contains(model.reviewFamily) {
                             vendorPicker(model.reviewService).disabled(isSolo)
                         }
-                        if model.draft.channel == Draft.qwenTokenPlanChannel {
-                            field("评审模型") { Text(model.draft.reviewModel.isEmpty ? "未配置" : model.draft.reviewModel) }
-                        } else if model.draft.host == "agy" && model.draft.agyReviewProvider == "codex" {
+                        if model.draft.host == "agy" && model.draft.agyReviewProvider == "codex" {
                             codexModelPicker("评审模型", selection: $model.draft.agyReviewModel,
                                              options: model.reviewerOptions, custom: $customAgyReview)
                                 .disabled(isSolo || !model.draft.agyRelayError.isEmpty)
@@ -426,7 +425,7 @@ struct SettingsView: View {
                             Text("千问 Token Plan").tag("token_plan")
                             if model.draft.host == "codex" { Text(ReviewService.title("qoder")).tag("qoder") }
                             Text("API 直连").tag(ReviewService.directGroup)
-                            if [ReviewService.officialChannel, Draft.qwenTokenPlanChannel].contains(selectedImplementationService) {
+                            if selectedImplementationService == ReviewService.officialChannel {
                                 Text(ReviewService.title(selectedImplementationService)).tag(selectedImplementationService)
                             }
                         }.disabled(!model.draft.implementationEnabled || (model.draft.host == "agy" && !model.draft.agyRelayError.isEmpty))
@@ -434,11 +433,7 @@ struct SettingsView: View {
                         if ReviewService.vendors.contains(selectedImplementationService) {
                             vendorPicker(implementationVendor).disabled(!model.draft.implementationModelEnabled)
                         }
-                        if selectedImplementationService == Draft.qwenTokenPlanChannel {
-                            let selected = model.draft.host == "agy"
-                                ? model.draft.agyImplementationSelectedModel : model.draft.claudeImplementationSelectedModel
-                            field("实施模型 ID") { Text(selected) }
-                        } else if model.draft.host == "agy" && model.draft.agyImplementationProvider == "codex" {
+                        if model.draft.host == "agy" && model.draft.agyImplementationProvider == "codex" {
                             codexModelPicker("实施模型 ID", selection: $model.draft.agyImplementationModel,
                                              options: model.secondaryOptions, custom: $customAgyImplementation)
                                 .disabled(!model.draft.implementationModelEnabled)
@@ -451,8 +446,8 @@ struct SettingsView: View {
                             codexModelPicker("实施模型 ID", selection: $model.draft.claudeImplementationModel,
                                              options: model.secondaryOptions, custom: $customClaudeImplementation)
                                 .disabled(!model.draft.implementationModelEnabled)
-                        } else if model.draft.host == "claude" && model.draft.claudeOfficialImplementation != nil
-                                    && model.draft.claudeImplementationProvider == ReviewService.officialChannel {
+                        } else if model.draft.host == "claude" && (model.draft.claudeImplementationProvider == Draft.qwenTokenPlanChannel
+                                    || (model.draft.claudeImplementationProvider == ReviewService.officialChannel && model.draft.claudeOfficialImplementation != nil)) {
                             modelPicker("实施模型 ID", selection: $model.draft.claudeImplementationSelectedModel, options: model.secondaryOptions)
                                 .disabled(!model.draft.implementationModelEnabled)
                         } else if model.draft.host == "claude" && model.draft.claudeImplementationProvider == ReviewService.officialChannel {
@@ -504,6 +499,10 @@ struct SettingsView: View {
             }
             Divider()
             CheckStatusText(status: model.dirty ? "未检测（设置草稿尚未保存）" : model.status).font(.callout).textSelection(.enabled)
+            if model.legacySelectionMigrationPending {
+                Text("检测到旧版千问订阅写法，保存后迁移为独立的千问 Token Plan 通道")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if model.checking { HStack { ProgressView().controlSize(.small); Text("已用时 \(model.elapsed) 秒"); Button("取消检测", action: model.cancel) } }
             if model.dirty && !model.externalChanges.isEmpty {
                 errorNotice("外部程序已修改：\(model.externalChanges.joined(separator: "、"))。当前草稿保存会被拒绝，请先记下改动后点击「重新读取配置」。",
@@ -527,7 +526,7 @@ struct SettingsView: View {
                 Spacer(minLength: 8)
                 Button("取消") { model.discard(); closeCustomEditors() }.disabled(model.busy || !model.dirty)
                 Button("保存", action: model.save).buttonStyle(.borderedProminent).tint(.blue)
-                    .disabled(model.busy || !model.loaded || !model.dirty || invalidCustomModel)
+                    .disabled(model.busy || !model.loaded || !model.canSave || invalidCustomModel)
             }.controlSize(.regular).fixedSize(horizontal: false, vertical: true)
             Text(versionLabel).font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)

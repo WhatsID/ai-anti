@@ -40,7 +40,56 @@ class CheckTests(unittest.TestCase):
         link.symlink_to(checkout / AGY_PLUGIN, target_is_directory=True)
         return link
 
-    def test_active_subscription_stops_app_checks_before_credentials_or_cli(self):
+    def test_subscription_local_checks_trusted_address_credentials_accounts_and_version(self):
+        store = Store(self.root)
+        profiles = {name: model_services.blank(name) for name in model_services.IDS}
+        profile = profiles['token_plan']
+        profile['credential_paths'] = [model_services.OWN_CREDENTIAL_PATH]
+        accounts = dict(version=1, auto_failover=False,
+                        backup=dict(credential_paths=[model_services.OWN_CREDENTIAL_PATH], credential_key=BACKUP_KEY))
+        selection = {'model': 'qwen4-max'}
+        channel = 'qwen_token_plan'
+        config = dict(review={'channels': [channel]},
+                      claude_relay={'qwen_token_plan_review': selection},
+                      codex_relay={'review_channel': channel, 'qwen_token_plan_review': selection},
+                      model_services=dict(version=1, active_api='custom_api', profiles=profiles),
+                      plugins={'qwen': profiles['custom_api']}, token_plan_accounts=accounts)
+        secrets = {'model_services': {'token_plan': {'value': 'primary-fixture'}}}
+        version = 'codex-cli 0.169.1'
+
+        def check():
+            atomic(store.paths['ai'], json.dumps(config).encode())
+            return checks.local(store, ROOT)
+
+        def version_only(argv, cwd, log):
+            log.write_text(version if argv[0] == 'codex' else 'Claude Code fixture')
+            return 0
+
+        with patch('checks.discover', side_effect=lambda name: name), patch('checks.run', side_effect=version_only):
+            atomic(store.paths['secrets'], json.dumps(secrets).encode())
+            for host in ('claude', 'codex'):
+                with self.subTest(host=host):
+                    config['desktop'] = {'primary_host': host}
+                    self.assertIn('评审：订阅（千问 Token Plan） · qwen4-max', check()['message'])
+            profile['responses_base_url'] = 'https://external.invalid/v1'
+            with self.assertRaisesRegex(StoreError, '官方 HTTPS'):
+                check()
+            profile['responses_base_url'] = model_services.DEFAULTS['responses_base_url']
+            atomic(store.paths['secrets'], b'{}')
+            with self.assertRaisesRegex(checks.CheckError, '评审服务凭证'):
+                check()
+            atomic(store.paths['secrets'], json.dumps(secrets).encode())
+            accounts['auto_failover'] = True
+            with self.assertRaisesRegex(StoreError, '自动切换需要'):
+                check()
+            secrets['model_services']['token_plan_backup'] = {'value': 'backup-fixture'}
+            atomic(store.paths['secrets'], json.dumps(secrets).encode())
+            self.assertEqual(check()['state'], 'passed')
+            version = 'codex-cli 9.0.0'
+            with self.assertRaisesRegex(checks.CheckError, 'Codex Responses 要求'):
+                check()
+
+    def test_active_subscription_solo_probes_only_host_without_preview_or_credentials(self):
         store = Store(self.root)
         self.agy_link(store, ROOT)
         channel = 'qwen_token_plan'
@@ -61,32 +110,37 @@ class CheckTests(unittest.TestCase):
             self.assertNotEqual(path, store.paths['secrets'])
             return read_bytes(path)
 
-        def version(argv, cwd, log):
-            Path(log).write_text('agy 1.0.18\n')
-            return 0
-
         for host, config in cases:
             with self.subTest(host=host, config=config):
-                atomic(store.paths['ai'], json.dumps(dict(config, desktop={'primary_host': host})).encode())
+                atomic(store.paths['ai'], json.dumps(dict(config, desktop={'primary_host': host},
+                                                          relay={'default_mode': 'solo'})).encode())
                 with patch.object(Path, 'read_bytes', read_config_only), \
                      patch.object(store, 'outputs') as outputs, patch.object(store, 'credential_status') as credentials, \
                      patch('checks.discover', side_effect=lambda name: name) as discover, \
-                     patch('checks.run', side_effect=version) as run:
-                    for check in (checks.local, checks.real):
-                        with self.assertRaisesRegex(checks.CheckError, 'qwen_token_plan 通道的 App 检测待 B2'):
-                            check(store, ROOT)
-                    for mocked in (outputs, credentials, discover, run):
-                        mocked.assert_not_called()
-                    atomic(store.paths['ai'], json.dumps(dict(config, desktop={'primary_host': host},
-                                                              relay={'default_mode': 'solo'})).encode())
-                    with patch('checks.planning_version', return_value=('fixture', 'fixture')):
-                        self.assertEqual(checks.local(store, ROOT)['state'], 'passed')
+                     patch('checks.run', return_value=0) as run, \
+                     patch('checks.planning_version', return_value=('fixture', 'fixture')):
+                    self.assertEqual(checks.local(store, ROOT)['state'], 'passed')
                     discover.assert_called_once_with(host)
                     self.assertEqual(run.call_args.args[0], [host, '--version'])
                     outputs.assert_not_called()
                     credentials.assert_not_called()
                     with self.assertRaisesRegex(checks.CheckError, 'solo'):
                         checks.real(store, ROOT)
+
+    def test_subscription_missing_review_stops_local_and_real_before_preflight(self):
+        store = Store(self.root)
+        channel = 'qwen_token_plan'
+        for host, route in (('claude', {'review': {'channels': [channel]}}),
+                            ('codex', {'codex_relay': {'review_channel': channel}})):
+            with self.subTest(host=host):
+                atomic(store.paths['ai'], json.dumps(dict(route, desktop={'primary_host': host})).encode())
+                with patch.object(store, 'outputs') as outputs, patch.object(store, 'credential_status') as credentials, \
+                     patch('checks.discover') as discover:
+                    for check in (checks.local, checks.real):
+                        with self.assertRaisesRegex(checks.CheckError, host.capitalize() + ' 千问订阅评审服务未配置'):
+                            check(store, ROOT)
+                    for mocked in (outputs, credentials, discover):
+                        mocked.assert_not_called()
 
     def test_claude_subscription_fallback_does_not_block_first_tier_detection(self):
         store = Store(self.root)
@@ -214,10 +268,14 @@ class CheckTests(unittest.TestCase):
             }).encode())
             with patch('checks.validate_accounts', wraps=checks.validate_accounts) as accounts:
                 self.assertIn('deepseek-v4-pro · Responses', check()['message'])
+                config['claude_relay']['implementation'] = {'provider': 'qwen_token_plan', 'model': 'deepseek-v4-pro'}
+                self.assertIn('deepseek-v4-pro · Responses', check()['message'])
                 config['review']['channels'] = ['official_api']
-                config['claude_relay'] = {'official_review': dict(service='token_plan', model='qwen4-max')}
+                config['claude_relay'] = {'official_review': dict(service='token_plan', model='qwen4-max'),
+                                         'qwen_token_plan_review': {'model': 'glm-5.3'}}
                 self.assertIn('评审：订阅（千问 Token Plan） · qwen4-max', check()['message'])
-                self.assertEqual(accounts.call_count, 2)
+                self.assertEqual(accounts.call_count, 3)
+                self.assertEqual(json.loads(store.raw('ai')), config)
             config['token_plan_accounts']['auto_failover'] = False
             config['review']['channels'] = ['same-family']
             config['claude_relay'] = {'implementation': vendor}
@@ -238,7 +296,8 @@ class CheckTests(unittest.TestCase):
         atomic(store.paths['ai'], json.dumps(config).encode())
         evidence = dict(status='completed', completed=True, mode='diff', channel='qwen', relay='claude',
                         executor='codex', wire_api='responses', service=review['service'],
-                        requested_model=review['model'], actual_model=None, model_evidence='requested_only')
+                        requested_model=review['model'], actual_model=None, model_evidence='requested_only',
+                        route_channel='official_api', legacy_selection=False)
         artifacts = {name: dict(evidence) for name in ('status', 'manifest')}
 
         def fake_run(argv, cwd, log, **kwargs):
@@ -282,8 +341,68 @@ class CheckTests(unittest.TestCase):
                 config['claude_relay']['official_review'] = dict(service=service, model='qwen4-max')
                 atomic(store.paths['ai'], json.dumps(config).encode())
                 for artifact in artifacts.values():
-                    artifact.update(service=service, requested_model='qwen4-max')
+                    artifact.update(service=service, requested_model='qwen4-max', legacy_selection=service == 'token_plan')
                 self.assertIn('评审：' + label + ' · qwen4-max（requested_only）', checks.real(store, ROOT)['message'])
+
+    def test_subscription_real_dispatch_and_requires_both_evidence_fields(self):
+        store = Store(self.root)
+        self.agy_link(store, ROOT)
+        profiles = {name: model_services.blank(name) for name in model_services.IDS}
+        profiles['token_plan']['credential_paths'] = [model_services.OWN_CREDENTIAL_PATH]
+        atomic(store.paths['secrets'], b'{"model_services":{"token_plan":{"value":"fixture"}}}')
+        config = dict(model_services=dict(version=1, active_api='custom_api', profiles=profiles),
+                      plugins={'qwen': profiles['custom_api']})
+        official, subscription = 'official_api', 'qwen_token_plan'
+
+        for legacy in (False, True):
+            channel = official if legacy else subscription
+            selection = {'model': 'qwen4-max'}
+            if legacy:
+                selection['service'] = 'token_plan'
+            key = 'official_review' if legacy else 'qwen_token_plan_review'
+            config.update(review={'channels': [channel]}, claude_relay={key: selection},
+                          codex_relay={'review_channel': channel, key: selection},
+                          agy_relay={'review': dict(selection, provider=channel)})
+            for host in ('claude', 'codex', 'agy'):
+                with self.subTest(host=host, channel=channel):
+                    config['desktop'] = {'primary_host': host}
+                    original = json.dumps(config).encode()
+                    atomic(store.paths['ai'], original)
+                    evidence = dict(status='completed', completed=True, mode='diff', channel='qwen',
+                                    executor='codex', wire_api='responses', service='token_plan',
+                                    requested_model='qwen4-max', actual_model=None, model_evidence='requested_only',
+                                    route_channel=channel, legacy_selection=legacy)
+                    if host != 'codex':
+                        evidence['relay'] = host
+                    artifacts = {name: dict(evidence) for name in ('status', 'manifest')}
+
+                    def fixture_run(argv, cwd, log, **kwargs):
+                        if argv[0] != 'fixture-git':
+                            self.assertEqual(argv[argv.index('--channel') + 1], channel)
+                            self.assertNotIn('--responses-base-url', argv)
+                            if host != 'codex':
+                                self.assertEqual(argv[argv.index('--relay') + 1], host)
+                                self.assertEqual(argv[argv.index('--config') + 1], str(store.paths['ai']))
+                            out = Path(argv[argv.index('--out') + 1])
+                            out.mkdir()
+                            for name, item in artifacts.items():
+                                (out / (name + '.json')).write_text(json.dumps(item))
+                        return 0
+
+                    with patch('checks.discover', return_value='fixture-git'), patch('checks.run', side_effect=fixture_run):
+                        self.assertIn('评审：订阅（千问 Token Plan） · qwen4-max', checks.real(store, ROOT)['message'])
+                        for name, item in artifacts.items():
+                            for field, forged in (('route_channel', subscription if legacy else official),
+                                                  ('legacy_selection', not legacy), ('legacy_selection', int(legacy))):
+                                with self.subTest(artifact=name, field=field, forged=forged):
+                                    item[field] = forged
+                                    with self.assertRaisesRegex(checks.CheckError, '证据'):
+                                        checks.real(store, ROOT)
+                                    del item[field]
+                                    with self.assertRaisesRegex(checks.CheckError, '证据'):
+                                        checks.real(store, ROOT)
+                                    item[field] = evidence[field]
+                    self.assertEqual(store.raw('ai'), original)
 
     def test_agy_local_bin_discovery(self):
         local = self.root / '.local/bin/agy'
@@ -526,6 +645,35 @@ echo 'codex-cli 0.169.1'
             versions.pop('claude')
             self.assertNotIn('双方案', checks.local(store)['message'])
 
+    def test_agy_native_implementation_and_subscription_review_use_both_pins_on_codex_log(self):
+        store = Store(self.root)
+        self.agy_link(store, ROOT)
+        profiles = {name: model_services.blank(name) for name in model_services.IDS}
+        profiles['token_plan']['credential_paths'] = [model_services.OWN_CREDENTIAL_PATH]
+        config = dict(desktop={'primary_host': 'agy'},
+                      agy_relay=dict(review={'provider': 'qwen_token_plan', 'model': 'qwen4-max'},
+                                     implementation={'provider': 'codex', 'model': 'impl-id'},
+                                     dual_plan={'enabled': True}),
+                      model_services=dict(version=1, active_api='custom_api', profiles=profiles),
+                      plugins={'qwen': profiles['custom_api']})
+        atomic(store.paths['ai'], json.dumps(config).encode())
+        atomic(store.paths['secrets'], b'{"model_services":{"token_plan":{"value":"fixture"}}}')
+        versions = {'agy': '1.5.13', 'codex': 'codex-cli 0.169.1', 'claude': 'Claude Code 2.1.326'}
+
+        def fake_run(argv, cwd, log):
+            self.assertEqual(argv[1:], ['--version'])
+            log.write_text(versions[argv[0]])
+            return 0
+
+        with patch('checks.discover', side_effect=lambda name: name), patch('checks.run', side_effect=fake_run), \
+             patch('checks.check_claude_codex_version', wraps=checks.check_claude_codex_version) as native, \
+             patch('checks.check_responses_codex_version', wraps=checks.check_responses_codex_version) as responses:
+            self.assertEqual(checks.local(store, ROOT)['state'], 'passed')
+        for pin in (native, responses):
+            pin.assert_called_once()
+            self.assertEqual(pin.call_args.args[1].name, 'codex.log')
+        self.assertEqual(native.call_args.args[1], responses.call_args.args[1])
+
     def test_bad_agy_dual_plan_stops_agy_before_any_cli(self):
         store = Store(self.root / 'home')
         atomic(store.paths['ai'], b'{"desktop":{"primary_host":"agy"},"agy_relay":{"dual_plan":{"enabled":1}}}')
@@ -660,7 +808,8 @@ echo 'codex-cli 0.169.1'
         atomic(store.paths['secrets'], b'{"kimi":{"value":"fake-kimi"}}')
         evidence = dict(status='completed', completed=True, mode='diff', relay='agy',
                         channel='qwen', executor='codex', wire_api='responses', service='kimi',
-                        requested_model='kimi-k3', actual_model=None, model_evidence='requested_only')
+                        requested_model='kimi-k3', actual_model=None, model_evidence='requested_only',
+                        route_channel='official_api', legacy_selection=False)
 
         def fixture_run(argv, cwd, log, **kwargs):
             if argv[0] == 'fixture-git':
@@ -715,6 +864,9 @@ echo 'codex-cli 0.169.1'
             reply = checks.local(store, ROOT)
             self.assertIn('订阅（千问 Token Plan） · deepseek-v4.1-flash · Responses', reply['message'])
             self.assertIn('官方 API（Kimi） · kimi-k3', reply['message'])
+            config['agy_relay']['implementation'] = {'provider': 'qwen_token_plan', 'model': 'deepseek-v4.1-flash'}
+            atomic(store.paths['ai'], json.dumps(config).encode())
+            self.assertIn('订阅（千问 Token Plan） · deepseek-v4.1-flash · Responses', checks.local(store, ROOT)['message'])
             version = 'codex-cli 9.0.0'
             with self.assertRaisesRegex(checks.CheckError, 'Codex Responses 要求'):
                 checks.local(store, ROOT)

@@ -39,7 +39,7 @@ import Combine
         checkDualPlanAndReviewAddress(snapshot)
         checkOfficialRoutes(snapshot)
         checkClaudeOfficialRoutes(snapshot)
-        checkQwenTokenPlanReadOnly(snapshot)
+        checkQwenTokenPlanRoutes(snapshot)
         try! checkClaudeLegacyAndMissingOfficialReview()
         checkAgyDualPlan(snapshot)
         checkAgyHost()
@@ -122,7 +122,7 @@ import Combine
         model.switchHost("claude")
         model.draft.secretAction = "replace"; model.draft.secret = "fake-secret"
         model.switchReviewFamily("token_plan")
-        assert(model.draft.channel == "official_api" && model.draft.reviewModel == "qwen3.8-max")
+        assert(model.draft.channel == Draft.qwenTokenPlanChannel && model.draft.reviewModel == "qwen3.8-max")
         assert(model.draft.implementationKeyInput.isEmpty && model.draft.implementationURL.contains("qianwenaiapi"))
         model.draft.reviewModel = "deepseek-v4-pro"; model.draft.implementationKeyInput = "other-secret"
         model.switchReviewFamily("custom_api")
@@ -1223,64 +1223,117 @@ import Combine
         print("PASS: AppModel AGY dual-plan settings, summaries, and isolated save payloads")
     }
 
-    @MainActor static func checkQwenTokenPlanReadOnly(_ snapshot: [String: Any]) {
-        let channel = "qwen_token_plan"
-        let agyReview = ["provider": channel, "model": "glm-5.3"]
-        let agyImplementation = ["provider": channel, "model": "deepseek-v4.1-flash"]
-        for (host, reviewModel) in [("claude", "qwen4-max"), ("codex", "qwen3.8-max"), ("agy", "glm-5.3")] {
+    @MainActor static func checkQwenTokenPlanRoutes(_ snapshot: [String: Any]) {
+        let channel = Draft.qwenTokenPlanChannel
+        let vendor = ["service": "kimi", "model": "kimi-k3"]
+        let agyVendor = vendor.merging(["provider": "official_api"]) { _, value in value }
+        for (host, key) in [("claude", "claude_qwen_token_plan_review"), ("codex", "qwen_token_plan_review"), ("agy", "agy_review_route")] {
             let front = FakeClient()
             let model = AppModel(foreground: front, background: FakeClient(), automatic: false)
             var state = snapshot
             var values = snapshot["values"] as! [String: Any]
-            values["host"] = host
-            values["channel"] = channel
-            values["claude_channel"] = channel
-            values["codex_channel"] = channel
-            values["qwen_model"] = "historical-plugin-model"
-            values["claude_qwen_token_plan_review"] = ["model": "qwen4-max"]
-            values["qwen_token_plan_review"] = ["model": "qwen3.8-max"]
-            values["claude_implementation_provider"] = channel
-            values["claude_official_implementation"] = ["service": "token_plan", "model": "deepseek-v4-pro"]
-            values["agy_relay"] = ["review": agyReview, "implementation": agyImplementation]
+            values.merge(["host": host, "channel": "official_api", "claude_channel": "official_api",
+                          "codex_channel": "official_api", "fallback_channels": ["qwen"],
+                          "claude_official_review": vendor, "official_review": vendor,
+                          "claude_implementation_provider": "official_api", "claude_official_implementation": vendor,
+                          "agy_relay": ["review": agyVendor, "implementation": agyVendor]]) { _, value in value }
             state["values"] = values
             model.refresh(); front.complete(.success(state))
 
-            assert(model.reviewFamily == channel && model.reviewServiceSelection.wrappedValue == channel)
-            assert(model.draft.reviewModel == reviewModel)
-            assert(model.title.contains("已有配置：qwen_token_plan · " + reviewModel))
-            assert(model.draft.claudeImplementationService == channel)
-            assert(model.draft.claudeImplementationSelectedModel == "deepseek-v4-pro")
-            assert(model.draft.agyImplementationService == channel)
-            assert(model.draft.agyImplementationSelectedModel == "deepseek-v4.1-flash")
-            assert(model.draft.agyImplementationDescription(separator: " · ") == "已有配置：qwen_token_plan · deepseek-v4.1-flash")
-            if host != "codex" { assert(!model.draft.implementationModelEnabled) }
+            model.reviewServiceSelection.wrappedValue = "token_plan"
+            assert(model.draft.channel == channel && model.reviewServiceSelection.wrappedValue == "token_plan")
+            assert(model.reviewerOptions.map(\.id) == ["qwen4-max", "qwen3.8-max", "deepseek-v4-pro", "glm-5.3"])
+            assert(model.draft.reviewModel == "qwen3.8-max")
+            assert(!model.showsReviewAddress && model.requiredCLIs.first { $0.id == .codex }?.roles.contains("评审") == true)
+            model.draft.reviewModel = "glm-5.3"
+            assert(model.draft.activeOfficialReview == RouteSelection(service: "token_plan", model: "glm-5.3"))
+            assert(model.draft.hostOfficialReview?.dictionary == vendor)
+            model.reviewServiceSelection.wrappedValue = ReviewService.directGroup
+            assert(model.reviewFamily == "kimi" && model.draft.reviewModel == "kimi-k3")
+            model.reviewServiceSelection.wrappedValue = "token_plan"
+            assert(model.draft.reviewModel == "glm-5.3")
 
-            let original = model.draft
-            model.draft.reviewModel = "unexpected"
-            model.draft.claudeImplementationSelectedModel = "unexpected"
-            model.draft.agyImplementationSelectedModel = "unexpected"
-            assert(model.draft == original)
-            assert(model.draft.agyReviewRoutePayload == agyReview)
-            assert(model.draft.agyImplementationRoutePayload == agyImplementation)
+            if host != "codex" {
+                model.draft.selectedImplementationService = "token_plan"
+                assert(model.draft.implementationModelEnabled)
+                assert(model.secondaryOptions.map(\.id) == ModelCatalog.officialTokenPlanImplementation)
+                if host == "claude" { model.draft.claudeImplementationSelectedModel = "deepseek-v4-pro" }
+                else { model.draft.agyImplementationSelectedModel = "deepseek-v4-pro" }
+                model.draft.selectedImplementationService = "kimi"
+                assert((host == "claude" ? model.draft.claudeImplementationSelectedModel : model.draft.agyImplementationSelectedModel) == "kimi-k3")
+                model.draft.selectedImplementationService = "token_plan"
+                assert((host == "claude" ? model.draft.claudeImplementationSelectedModel : model.draft.agyImplementationSelectedModel) == "deepseek-v4-pro")
+            }
+
+            model.save()
+            let posted = front.requests.last!["values"] as! [String: Any]
+            assert(posted["channel"] as? String == channel)
+            assert(posted["official_review"] as? [String: String] == vendor)
+            assert(posted["claude_official_review"] as? [String: String] == vendor)
+            var selected = ["model": "glm-5.3"]
+            if host == "agy" {
+                selected["provider"] = channel
+                let implementation = ["provider": channel, "model": "deepseek-v4-pro"]
+                assert(posted["agy_implementation_route"] as? [String: String] == implementation)
+                values["agy_relay"] = ["review": selected, "implementation": implementation]
+            } else {
+                values[key] = posted[key]
+                values[host + "_channel"] = channel
+            }
+            assert(posted[key] as? [String: String] == selected)
+            if host == "claude" {
+                assert(posted["claude_implementation_provider"] as? String == channel)
+                assert(posted["claude_qwen_token_plan_implementation"] as? [String: String] == ["model": "deepseek-v4-pro"])
+                values["claude_implementation_provider"] = channel
+                values["claude_qwen_token_plan_implementation"] = posted["claude_qwen_token_plan_implementation"]
+                values.removeValue(forKey: "claude_official_implementation")
+            }
+            values["channel"] = channel
+            state["values"] = values
+            front.complete(.success(state))
+            assert(!model.dirty && model.title.contains("订阅（千问 Token Plan） · glm-5.3"))
+            if host == "claude" { assert(model.saved.claudeImplementationDescription(separator: " · ") == "订阅（千问 Token Plan） · deepseek-v4-pro") }
+            if host == "agy" { assert(model.saved.agyImplementationDescription(separator: " · ") == "订阅（千问 Token Plan） · deepseek-v4-pro") }
+
             model.draft.mode = "force"
             model.save()
-            let saved = front.requests.last?["values"] as! [String: Any]
-            assert(saved["mode"] as? String == "force" && saved["qwen_model"] as? String == "historical-plugin-model")
-            assert(saved["claude_implementation_provider"] as? String == channel)
-            for key in ["agy_review_route", "agy_implementation_route", "claude_qwen_token_plan_review",
-                        "qwen_token_plan_review", "claude_official_implementation", "claude_implementation_model"] {
-                assert(saved[key] == nil)
+            let unchanged = front.requests.last!["values"] as! [String: Any]
+            for field in ["agy_review_route", "agy_implementation_route", "claude_qwen_token_plan_review", "qwen_token_plan_review"] {
+                assert(unchanged[field] == nil)
             }
             front.complete(.success(state))
-            model.reviewServiceSelection.wrappedValue = ReviewService.directGroup
-            assert(model.draft.channel == ReviewService.officialChannel)
-            if host == "agy" {
-                model.draft.selectedImplementationService = "kimi"
-                assert(model.draft.agyReviewRoutePayload["provider"] == ReviewService.officialChannel)
-                assert(model.draft.agyImplementationRoutePayload["provider"] == ReviewService.officialChannel)
+            if host != "agy" {
+                model.draft.reviewModel = ""
+                let requestCount = front.requests.count
+                model.save()
+                assert(front.requests.count == requestCount && model.message.contains("千问订阅评审服务未配置"))
+                model.reviewServiceSelection.wrappedValue = ReviewService.directGroup
+                model.save()
+                let cleared = front.requests.last!["values"] as! [String: Any]
+                assert(cleared[key] is NSNull)
+                front.complete(.success(state))
+
+                values.removeValue(forKey: key)
+                state["values"] = values
+                model.refresh(); front.complete(.success(state))
+                assert(model.draft.missingQwenTokenPlanReview && model.title.hasSuffix("未配置"))
+                assert(model.reviewerOptions.first == ModelOption(id: "", label: "未配置"))
+                model.draft.reviewModel = "qwen4-max"
+                model.save()
+                let repaired = front.requests.last!["values"] as! [String: Any]
+                assert(repaired[key] as? [String: String] == ["model": "qwen4-max"])
+                front.complete(.success(state))
             }
         }
-        print("PASS: checkQwenTokenPlanReadOnly")
+
+        let front = FakeClient()
+        let model = AppModel(foreground: front, background: FakeClient(), automatic: false)
+        var values = snapshot["values"] as! [String: Any]
+        values.merge(["host": "claude", "channel": "same-family", "claude_channel": "same-family",
+                      "fallback_channels": [channel]]) { _, value in value }
+        model.refresh(); front.complete(.success(["values": values]))
+        assert(model.requiredCLIs.first { $0.id == .codex }?.roles == ["回退评审"])
+        print("PASS: checkQwenTokenPlanRoutes")
     }
 
     @MainActor static func checkOfficialRoutes(_ snapshot: [String: Any]) {
@@ -1485,13 +1538,14 @@ import Combine
         assert(!model.showsReviewAddress)
         model.save()
         let migrated = front.requests.last!["values"] as! [String: Any]
-        assert(migrated["channel"] as? String == "official_api")
-        assert(migrated["claude_official_review"] as? [String: String] == ["service": "token_plan", "model": token.model])
+        assert(migrated["channel"] as? String == Draft.qwenTokenPlanChannel)
+        assert(migrated["claude_official_review"] is NSNull)
+        assert(migrated["claude_qwen_token_plan_review"] as? [String: String] == ["model": token.model])
         let updates = migrated["host_updates"] as! [String: [String: String]]
-        assert(updates["claude"] == ["channel": "official_api"])
+        assert(updates["claude"] == ["channel": Draft.qwenTokenPlanChannel])
         try completeBackendRequest()
         var stored = try savedConfig()
-        assert(channels(stored) == ["official_api", "qwen", "codex", "same-family"])
+        assert(channels(stored) == [Draft.qwenTokenPlanChannel, "qwen", "codex", "same-family"])
         assert(([model.saved.channel] + model.fallbacks) == channels(stored))
         assert(!model.dirty)
         model.reviewServiceSelection.wrappedValue = "custom_api"
@@ -1501,6 +1555,7 @@ import Combine
 
         var relay = stored["claude_relay"] as! [String: Any]
         relay.removeValue(forKey: "official_review")
+        stored["review"] = ["channels": ["official_api", "qwen", "codex", "same-family"]]
         stored["claude_relay"] = relay
         try JSONSerialization.data(withJSONObject: stored).write(to: config)
         model.refresh(); try completeBackendRequest()
@@ -1525,6 +1580,34 @@ import Combine
         let afterCodexSave = front.requests.count
         model.save()
         assert(front.requests.count == afterCodexSave && model.message == "Claude 官方评审服务未配置")
+        var legacy = try savedConfig()
+        var legacyRelay = legacy["claude_relay"] as! [String: Any]
+        legacyRelay["official_review"] = ["service": "token_plan", "model": "qwen4-max"]
+        legacyRelay["qwen_token_plan_review"] = ["model": "glm-5.3"]
+        legacy["review"] = ["channels": ["official_api", "codex", "qwen"]]
+        legacy["claude_relay"] = legacyRelay
+        let original = try JSONSerialization.data(withJSONObject: legacy, options: [.prettyPrinted])
+        try original.write(to: config)
+        model.refresh(); try completeBackendRequest()
+        assert(model.legacySelectionMigrationPending && model.canSave && !model.dirty && model.canRestore)
+        assert(model.reviewServiceSelection.wrappedValue == "token_plan" && model.draft.reviewModel == "qwen4-max")
+        for (real, action) in [(false, "local"), (true, "real")] {
+            model.check(real: real)
+            assert(front.requests.last?["action"] as? String == action)
+            front.complete(.failure(BridgeFailure(message: "fixture")))
+        }
+        model.discard()
+        let beforeMigration = try Data(contentsOf: config)
+        assert(beforeMigration == original && model.canSave && !model.dirty)
+        model.save()
+        let migration = front.requests.last?["values"] as! [String: Any]
+        assert(migration["channel"] as? String == "official_api" && migration["claude_qwen_token_plan_review"] == nil)
+        try completeBackendRequest()
+        assert(!model.legacySelectionMigrationPending && !model.canSave && !model.dirty && model.canRestore)
+        assert(model.saved.channel == Draft.qwenTokenPlanChannel && model.saved.reviewModel == "qwen4-max")
+        model.restore(); try completeBackendRequest()
+        let restored = try Data(contentsOf: config)
+        assert(restored == original && model.legacySelectionMigrationPending && model.canSave && !model.dirty)
         print("PASS: checkClaudeLegacyAndMissingOfficialReview")
     }
 

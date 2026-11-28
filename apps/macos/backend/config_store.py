@@ -27,10 +27,10 @@ MODES = ('solo', 'auto', 'rules', 'force')
 HOSTS = ('claude', 'codex', 'agy')
 OFFICIAL_TIERS = (services.OFFICIAL_CHANNEL, services.QWEN_TOKEN_PLAN_CHANNEL)
 REVIEW_CHANNEL_UPDATES = {
-    'claude': ('codex', 'qwen', services.OFFICIAL_CHANNEL),
-    'codex': ('qwen', 'qoder', services.OFFICIAL_CHANNEL),
+    'claude': ('codex', 'qwen', *OFFICIAL_TIERS),
+    'codex': ('qwen', 'qoder', *OFFICIAL_TIERS),
 }
-REVIEW_CHANNEL_UPDATE_ERROR = '支持 Claude→Codex/Qwen/official_api、Codex→Qwen/Qoder/official_api'
+REVIEW_CHANNEL_UPDATE_ERROR = '支持 Claude→Codex/Qwen/official_api/qwen_token_plan、Codex→Qwen/Qoder/official_api/qwen_token_plan'
 CODEX_MODELS = ('gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna')
 FINGERPRINT_LABELS = {
     'ai': 'ai-anti 配置',
@@ -171,10 +171,109 @@ def claude_review_selections(ai, channels):
 
 def claude_official_implementation(ai) -> dict | None:
     value = lookup(ai, 'claude_relay.implementation')
-    if isinstance(value, dict) and value.get('provider') in OFFICIAL_TIERS:
+    if isinstance(value, dict) and value.get('provider') == services.OFFICIAL_CHANNEL:
         route = relay_routes.parse_official_implementation(value, 'claude_relay', StoreError)
-        return dict(service=relay_routes.route_service(route), model=route['model'])
+        return dict(service=route['service'], model=route['model'])
     return None
+
+
+def claude_qwen_token_plan_implementation(ai) -> dict | None:
+    value = lookup(ai, 'claude_relay.implementation')
+    if isinstance(value, dict) and value.get('provider') == services.QWEN_TOKEN_PLAN_CHANNEL:
+        route = relay_routes.parse_official_implementation(value, 'claude_relay', StoreError)
+        return dict(model=route['model'])
+    return None
+
+
+def legacy_selection(value):
+    return isinstance(value, dict) and value.get('service') == 'token_plan'
+
+
+def legacy_route(value):
+    return legacy_selection(value) and value.get('provider') == services.OFFICIAL_CHANNEL
+
+
+def legacy_selection_sites(ai) -> list[str]:
+    sites = [host + '_review' for host in ('claude', 'codex')
+             if legacy_selection(lookup(ai, host + '_relay.official_review'))]
+    if legacy_route(lookup(ai, 'claude_relay.implementation')):
+        sites.append('claude_implementation')
+    try:
+        agy = agy_relay.parse(ai, StoreError)
+    except StoreError:
+        return sites
+    return sites + ['agy_' + role for role in relay_routes.ROLES if legacy_route(agy[role])]
+
+
+def migrate_legacy_selections(ai, values) -> None:
+    official, subscription = OFFICIAL_TIERS
+    review = section(ai, 'review')
+    channels = review.get('channels', [])
+    claude_review, _ = claude_review_selections(ai, channels)
+    codex = section(ai, 'codex_relay')
+    codex_review, _, _ = codex_services(codex)
+    codex_channel = codex.get('review_channel')
+    for host, stored, routes in (('claude', claude_review, channels),
+                                 ('codex', codex_review, [codex_channel])):
+        relay_key = host + '_relay'
+        selection_key = 'qwen_token_plan_review'
+        prefix = 'claude_' if host == 'claude' else ''
+        official_field, subscription_field = prefix + 'official_review', prefix + selection_key
+        active = official in routes
+        if legacy_selection(stored):
+            relay = ai[relay_key]
+            if active:
+                if host == 'claude':
+                    review['channels'] = [subscription if route == official else route for route in channels]
+                else:
+                    codex['review_channel'] = subscription
+            if active or (subscription not in routes and relay.get(selection_key) is None):
+                relay[selection_key] = {'model': stored['model']}
+            del relay['official_review']
+
+        submitted = values.get(official_field)
+        submitted_legacy = legacy_selection(submitted)
+        if submitted_legacy or (legacy_selection(stored) and official_field not in values):
+            updates = values.get('host_updates', {}).get(host, {})
+            channel_fields = [updates]
+            if values['host'] == host:
+                channel_fields.append(values)
+            selects_official = any(fields.get('channel') == official for fields in channel_fields)
+            if submitted_legacy:
+                selected = services.selection(submitted, services.REVIEW_MODELS,
+                                              relay_key + '.official_review', StoreError)
+                # An unchanged dormant selection can be echoed in a full settings payload.
+                if (selected != stored or active or selects_official) and values.get(subscription_field) is None:
+                    values[subscription_field] = {'model': selected['model']}
+                values[official_field] = None
+            for fields in channel_fields:
+                if fields.get('channel') == official:
+                    fields['channel'] = subscription
+
+    implementation = lookup(ai, 'claude_relay.implementation')
+    if legacy_route(implementation):
+        route = relay_routes.parse_official_implementation(implementation, 'claude_relay', StoreError)
+        ai['claude_relay']['implementation'] = dict(provider=subscription, model=route['model'])
+    submitted = values.get('claude_official_implementation')
+    if values.get('claude_implementation_provider') == official:
+        if legacy_selection(submitted):
+            selected = services.selection(submitted, relay_routes.IMPLEMENTATION_MODELS,
+                                          'claude_relay.implementation', StoreError)
+            values['claude_qwen_token_plan_implementation'] = {'model': selected['model']}
+            values['claude_implementation_provider'] = subscription
+            values['claude_official_implementation'] = None
+        elif legacy_route(implementation) and 'claude_official_implementation' not in values:
+            values['claude_implementation_provider'] = subscription
+
+    agy_relay.migrate_legacy(ai, StoreError)
+    for role in relay_routes.ROLES:
+        field = 'agy_' + role + '_route'
+        if legacy_route(values.get(field)):
+            route = agy_relay.parse_route(values[field], role, StoreError)
+            values[field] = agy_relay.normalize_route(route)
+            if role == 'review' and values['host'] == 'agy' and values['channel'] == official:
+                values['channel'] = subscription
+
 
 def claude_qwen_executor(ai):
     new_key = 'claude_relay.qwen_executor'
@@ -327,6 +426,7 @@ class Store:
                       qwen_token_plan_review=subscription, claude_qwen_token_plan_review=claude_subscription,
                       claude_official_review=claude_review,
                       claude_official_implementation=claude_official_implementation(ai),
+                      claude_qwen_token_plan_implementation=claude_qwen_token_plan_implementation(ai),
                       reviewer_model=review.get('codex_model', ''), qwen_model=qwen.get('model', ''),
                       token_plan_implementation_model=token_plan_model(relay.get('token_plan_implementation_model')), secondary_model=relay.get('secondary_model') or '', implementation_provider=implementation_provider(relay.get('implementation_provider')), mode=mode_value, base_url=qwen.get('base_url', ''),
                       responses_base_url=qwen.get('responses_base_url', ''), qwen_executor=relay.get('qwen_executor', 'claude'),
@@ -393,6 +493,7 @@ class Store:
         credential_paths.append(services.OWN_CREDENTIAL_PATH)
         fingerprints = dict(config_hashes, secrets=fingerprint(self.paths['secrets']))
         return {'values': values, 'fingerprints': fingerprints,
+                'legacy_selection_sites': legacy_selection_sites(ai),
                 'signature': self.signature(credential_paths, config_hashes=config_hashes),
                 'sources': {k: str(p) for k, p in self.paths.items() if k != 'secrets'},
                 'can_restore': (self.desktop / 'last-save.json').is_file()}
@@ -485,6 +586,8 @@ class Store:
         for key in ('secondary_model', 'reviewer_model', 'qwen_model'):
             model(values.get(key), optional=True)
         ai = object_json(self.raw('ai')) if self.paths['ai'].exists() else {}
+        values = dict(values, host_updates=updates)
+        migrate_legacy_selections(ai, values)
         if host == 'agy' and lookup(ai, 'desktop.primary_host') != 'agy':
             try:
                 agy_relay.parse(ai, StoreError)
@@ -557,8 +660,15 @@ class Store:
         if claude_provider not in ('claude-agent', 'codex', *OFFICIAL_TIERS):
             raise StoreError('Claude 实施服务无效；合法值：claude-agent/codex/official_api/qwen_token_plan')
         if claude_provider == services.QWEN_TOKEN_PLAN_CHANNEL:
-            if stored_provider != claude_provider:
+            field = 'claude_qwen_token_plan_implementation'
+            selected = (services.token_plan_selection(values[field], relay_routes.IMPLEMENTATION_MODELS,
+                                                      field, StoreError) if field in values
+                        else claude_qwen_token_plan_implementation(ai))
+            if selected is None:
                 raise StoreError('Claude 千问订阅实施服务未配置')
+            if ai.get('claude_relay') is None:
+                ai['claude_relay'] = {}
+            section(ai, 'claude_relay')['implementation'] = dict(provider=claude_provider, model=selected['model'])
         elif claude_provider == services.OFFICIAL_CHANNEL:
             if claude_official_impl is None:
                 raise StoreError('Claude 官方实施服务未配置')
@@ -606,6 +716,9 @@ class Store:
         if (updated_channels and updated_channels[0] == services.OFFICIAL_CHANNEL and claude_review is None
                 and (original_channels['claude'] != services.OFFICIAL_CHANNEL or stored_review is not None)):
             raise StoreError('Claude 官方评审服务未配置')
+        if (updated_channels and updated_channels[0] == services.QWEN_TOKEN_PLAN_CHANNEL
+                and token_plan_review(lookup(ai, 'claude_relay.qwen_token_plan_review'), 'claude_relay') is None):
+            raise StoreError('Claude 千问订阅评审服务未配置')
         if not urls['responses_base_url'] and ('qwen' in updated_channels or relay.get('review_channel') == 'qwen'):
             raise StoreError('Qwen 评审使用 Responses，请填写评审服务地址（Responses）')
         for h, fields in updates.items():
@@ -619,6 +732,8 @@ class Store:
         token_plan_model(relay.get('token_plan_implementation_model'))
         relay['token_plan_implementation_model'] = token_plan_model(values.get('token_plan_implementation_model', relay.get('token_plan_implementation_model')))
         official, _, subscription = codex_services(relay)
+        if relay.get('review_channel') == services.QWEN_TOKEN_PLAN_CHANNEL and subscription is None:
+            raise StoreError('Codex 千问订阅评审服务未配置')
         relay['secondary_model'] = values['secondary_model'] or None
         section(ai, 'relay')['default_mode'] = values['mode']
         section(ai, 'desktop')['primary_host'] = host
