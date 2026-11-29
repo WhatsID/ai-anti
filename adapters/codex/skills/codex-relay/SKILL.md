@@ -396,6 +396,13 @@ optional and never replaces plan review or primary acceptance. Record results,
 uncovered boundaries, landing, cleanup, and the strictly qualified conclusion in
 the template.
 
+Record the complete changed-file list, output directories (including each `--out`), and hashes
+in the local run record. Follow `core/WORKFLOW_ENTRY.md` when reporting to the user.
+Summarize functional changes, review decisions, and verification results. Include file
+or directory paths only when omitting them would hinder the user from taking action,
+verifying authorization, diagnosing a problem (including a retained worktree), or
+resuming across sessions, or when the user asks.
+
 The primary model is selected by the user/runtime, never dynamically switched by this
 Skill. `codex_relay.secondary_model` selects only the native Codex independent implementer;
 `implementation_provider=token_plan` uses the independent Token Plan model; `qoder` fixes implementation to logical glm-5.3. A saved vendor API uses the separate `direct_implementation` selection. Review uses its own route and evidence gates.

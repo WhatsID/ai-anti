@@ -148,6 +148,46 @@ class EntryTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.run_install('--with-codex', ok=False)
 
+    def test_user_facing_path_boundary_and_disk_evidence_contracts(self):
+        entry = (SOURCE / 'core/WORKFLOW_ENTRY.md').read_text(encoding='utf-8')
+        boundary = entry.partition('\n## 面向用户的路径输出边界\n')[2]
+        self.assertTrue(boundary, '缺少面向用户的路径输出边界')
+        self.assertIn('非必要不输出文件路径或目录路径', boundary)
+        self.assertIn('妨碍用户执行操作、核对授权、定位问题或恢复任务', boundary)
+
+        continuity = (SOURCE / 'core/WORKFLOW_CONTINUITY.md').read_text(encoding='utf-8')
+        self.assertNotIn('更新；报告附记录路径。', continuity)
+        self.assertIn('常规阶段与完工汇报不附记录路径', continuity)
+
+        principles = (SOURCE / 'core/REVIEW_PRINCIPLES.md').read_text(encoding='utf-8')
+        r7 = principles.partition('\n## R7｜需求核对、终审与汇报的公共部分\n')[2].split('\n## R', 1)[0]
+        self.assertIn('主模型向用户汇报', r7)
+        self.assertIn('[WORKFLOW_ENTRY.md](WORKFLOW_ENTRY.md) 的路径输出边界', r7)
+        self.assertIn('非必要不逐条附', r7)
+        self.assertIn('评审方与实施子代理面向主模型的内部输出仍须保留定位所需的文件路径与行号', r7)
+
+        for path, start in (
+            ('adapters/agy/plugin/skills/agy-relay/SKILL.md', '## 第 6 步：汇报'),
+            ('adapters/claude-code/CLAUDE.global.md', '6. **汇报**'),
+        ):
+            with self.subTest(path=path):
+                report = (SOURCE / path).read_text(encoding='utf-8').partition(start)[2].split('\n## ', 1)[0]
+                self.assertRegex(report, r'改动文件清单[^\n]*`--out`[^\n]*完整记入本地 `workflow\.md`')
+                self.assertIn('`core/WORKFLOW_ENTRY.md` 的必要性判据', report)
+
+        codex = (SOURCE / 'adapters/codex/skills/codex-relay/SKILL.md').read_text(encoding='utf-8')
+        acceptance = codex.partition('\n## Primary acceptance\n')[2].split('\n##', 1)[0]
+        self.assertIn('complete changed-file list, output directories (including each `--out`), and hashes', acceptance)
+        self.assertIn('in the local run record', acceptance)
+        self.assertIn('`core/WORKFLOW_ENTRY.md`', acceptance)
+        self.assertIn('only when omitting them would hinder', acceptance)
+
+        implementer = (SOURCE / 'adapters/claude-code/agents/implementer.md').read_text(encoding='utf-8')
+        self.assertIn('最终回复必须包含:改动文件清单', implementer)
+        record = (SOURCE / 'adapters/codex/skills/codex-relay/references/run-record.md').read_text(encoding='utf-8')
+        self.assertIn('Delivered files and fingerprints', record)
+        self.assertIn('Verbatim request path and fingerprint | [path, SHA-256]', record)
+
 
 if __name__ == '__main__':
     unittest.main()
