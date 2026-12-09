@@ -30,7 +30,7 @@ def validate(logfile, code, requested_model=None, stderr_log=None, expected_thre
     thread_id = None
     thread_seen = False
     pending = set()
-    token_plan_169 = cli_version == 'codex-cli 0.169.1'
+    token_plan_169 = cli_version in ('codex-cli 0.169.1', 'codex-cli 0.170.0')
     warnings = stderr_warnings(stderr_log, implementation=True,
                                tool_sandbox_parameters=token_plan_169 and requested_model in SANDBOX_DIAGNOSTIC_MODELS)
     sandbox_diagnostic = any(isinstance(warning, dict) and warning['kind'] == 'tool_sandbox_parameters'
