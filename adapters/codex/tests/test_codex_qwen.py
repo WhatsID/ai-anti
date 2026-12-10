@@ -46,11 +46,11 @@ class CodexQwenTests(qwen.QwenReviewTests):
             self.assertNotIn('OFFLINE_FAKE_TOKEN', json.dumps(config))
 
     def test_exact_codex_versions(self):
-        for version in ('0.160.0', '0.163.0', '0.169.1'):
+        for version in ('0.160.0', '0.163.0', '0.169.1', '0.170.0', '0.175.0'):
             with self.subTest(version=version):
                 r, out = self.run_review(env_extra={'FAKE_CODEX_VERSION': 'codex-cli ' + version})
                 self.assert_success(r, out)
-        for version in ('0.159.0', '0.161.0', '0.163.1', '0.164.0', '0.169.0', '0.169.2'):
+        for version in ('0.159.0', '0.161.0', '0.163.1', '0.164.0', '0.169.0', '0.169.2', '0.174.0', '0.175.1'):
             with self.subTest(version=version):
                 r, out = self.run_review(env_extra={'FAKE_CODEX_VERSION': 'codex-cli ' + version})
                 self.assertNotEqual(r.returncode, 0)

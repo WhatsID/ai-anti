@@ -24,7 +24,7 @@ from implementation_protocol import valid_thread_id, validate
 from review_codex import parse_version_output
 from review_runner import RunError, execute
 
-VERSIONS = ('codex-cli 0.169.1', 'codex-cli 0.170.0')
+VERSIONS = ('codex-cli 0.169.1', 'codex-cli 0.170.0', 'codex-cli 0.175.0')
 
 
 def git(workspace, *args):

@@ -264,11 +264,14 @@ class ClaudeCodexImplement(unittest.TestCase):
         self.assertFalse(self.out.exists())
 
     def test_rejects_version_before_exec(self):
-        result = self.invoke(FIXTURE_CODEX_VERSION='codex-cli 0.163.0')
-        self.assertEqual(result.returncode, 1)
-        self.assertIn('verified only', self.manifest()['error'])
-        self.assertEqual(self.manifest()['cli_version'], 'codex-cli 0.163.0')
-        self.assertFalse(self.calls.exists())
+        for version in ('codex-cli 0.163.0', 'codex-cli 0.175.1'):
+            with self.subTest(version=version):
+                out = self.base / version
+                result = self.invoke(out=out, FIXTURE_CODEX_VERSION=version)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn('verified only', self.manifest(out)['error'])
+                self.assertEqual(self.manifest(out)['cli_version'], version)
+                self.assertFalse(self.calls.exists())
 
     def test_failed_turn_retains_logs_and_partial_write_without_retry(self):
         result = self.invoke(FIXTURE_CODEX_FAIL='1')
@@ -286,10 +289,11 @@ class ClaudeCodexImplement(unittest.TestCase):
             relay + '_relay': {'implementation': {'provider': 'codex', 'model': relay + '-fixture'}}
             for relay in ('claude', 'agy')
         }))
+        version = 'codex-cli 0.175.0'
         for relay in ('claude', 'agy'):
             with self.subTest(relay=relay):
                 first = self.base / (relay + '-out1')
-                result = self.invoke(out=first, relay=relay)
+                result = self.invoke(out=first, relay=relay, FIXTURE_CODEX_VERSION=version)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 previous = first
                 for number, options in ((2, []), (3, ['-c', 'model_reasoning_effort="low"'])):
@@ -299,7 +303,8 @@ class ClaudeCodexImplement(unittest.TestCase):
                         self.config.write_text(json.dumps(config))
                     self.prompt.write_text('-rework this\n')
                     out = self.base / f'{relay}-out{number}'
-                    result = self.invoke(out=out, relay=relay, resume_from=previous)
+                    result = self.invoke(out=out, relay=relay, resume_from=previous,
+                                         FIXTURE_CODEX_VERSION=version)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(json.loads(self.calls.read_text().splitlines()[-1]),
                                      ['exec', '--json', '--sandbox', 'workspace-write', '-C',
@@ -308,6 +313,7 @@ class ClaudeCodexImplement(unittest.TestCase):
                     manifest = self.manifest(out)
                     self.assertEqual(manifest, json.loads((out / 'status.json').read_text()))
                     self.assertEqual(manifest['resumed_from'], str(previous))
+                    self.assertEqual(manifest['cli_version'], version)
                     self.assertEqual(manifest['requested_thread_id'], 'synthetic')
                     self.assertEqual(manifest['thread_id'], 'synthetic')
                     self.assertEqual(manifest['worktree_token'], self.manifest(first)['worktree_token'])

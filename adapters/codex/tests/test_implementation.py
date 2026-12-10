@@ -356,10 +356,14 @@ class ImplementationTests(unittest.TestCase):
 
     def test_formal_token_plan_diagnostics_use_verified_version(self):
         thread, turn, start, done, end = self.diagnostic_events()
-        for model, count, fallback in (
-                ('qwen3.8-max', 1, False), ('deepseek-v4-pro', 2, True),
-                ('deepseek-v4.1-flash', 0, True)):
-            with self.subTest(model=model):
+        for version, model, count, fallback in (
+                ('0.169.1', 'qwen3.8-max', 1, False),
+                ('0.169.1', 'deepseek-v4-pro', 2, True),
+                ('0.169.1', 'deepseek-v4.1-flash', 0, True),
+                ('0.175.0', 'qwen3.8-max', 1, False),
+                ('0.175.0', 'deepseek-v4-pro', 2, True),
+                ('0.175.0', 'deepseek-v4.1-flash', 0, True)):
+            with self.subTest(version=version, model=model):
                 events = thread + ([self.fallback_event(model)] if fallback else []) + turn + [start, done] + end
 
                 def execute(argv, workspace, log, *limits, env, stderr_log):
@@ -367,13 +371,15 @@ class ImplementationTests(unittest.TestCase):
                     stderr_log.write_text(self.diagnostic_stderr() * count)
                     return 0
 
-                cli = self.root / 'codex-0.169.1'
-                cli.write_text(FAKE.read_text().replace('codex-cli 0.163.0', 'codex-cli 0.169.1'))
+                cli_version = f'codex-cli {version}'
+                cli = self.root / f'codex-{version}'
+                cli.write_text(FAKE.read_text().replace('codex-cli 0.163.0', cli_version))
                 cli.chmod(0o700)
                 with patch.object(implementation, 'execute', side_effect=execute):
-                    result = implementation.run(self.args(name=model, model=model, cli=str(cli)))
+                    out = f'{version}-{model}'
+                    result = implementation.run(self.args(name=out, model=model, cli=str(cli)))
                 self.assertEqual(result['status'], 'completed')
-                self.assertEqual(result['cli_version'], 'codex-cli 0.169.1')
+                self.assertEqual(result['cli_version'], cli_version)
                 self.assertEqual(result['model_evidence'], 'requested_only')
                 self.assertIsNone(result['actual_model'])
                 expected = []
@@ -383,7 +389,7 @@ class ImplementationTests(unittest.TestCase):
                     item = self.fallback_event(model)['item']
                     expected.append({'kind': 'model_metadata', 'id': item['id'], 'message': item['message']})
                 self.assertEqual(result['warnings'], expected)
-                instructions = (self.root / model / 'instructions.txt').read_text()
+                instructions = (self.root / out / 'instructions.txt').read_text()
                 self.assertIn('omit justification', instructions)
                 self.assertIn('never request escalation', instructions)
 
@@ -397,6 +403,7 @@ class ImplementationTests(unittest.TestCase):
             stderr_warnings(stderr)  # Review's shared parser defaults to rejection.
         for model, version in (('qwen3.8-max', None), ('qwen3.8-max', '0.169.1'),
                                ('qwen3.8-max', 'codex-cli 0.163.0'),
+                               ('qwen3.8-max', 'codex-cli 0.175.1'),
                                ('deepseek-v4.1-flash', 'codex-cli 0.169.1'),
                                ('deepseek-v4', 'codex-cli 0.169.1')):
             with self.subTest(model=model, version=version):
@@ -441,7 +448,7 @@ class ImplementationTests(unittest.TestCase):
 
     def test_deepseek_metadata_fallback_requires_exact_preturn_event(self):
         model = 'deepseek-v4-pro'
-        version = 'codex-cli 0.169.1'
+        version = 'codex-cli 0.175.0'
         thread, turn, _, _, end = self.diagnostic_events()
         log = self.root / 'fallback.jsonl'
         warning = self.fallback_event(model)
@@ -449,6 +456,7 @@ class ImplementationTests(unittest.TestCase):
         for selected, cli, events in (
                 (model, None, thread + [warning] + turn),
                 (model, 'codex-cli 0.163.0', thread + [warning] + turn),
+                (model, 'codex-cli 0.175.1', thread + [warning] + turn),
                 ('deepseek-v4', version, thread + [self.fallback_event('deepseek-v4')] + turn),
                 (model, version, thread + [self.fallback_event('deepseek-v4.1-flash')] + turn),
                 (model, version, thread + [warning, warning] + turn),
