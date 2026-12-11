@@ -256,14 +256,24 @@ that reasoning effort caused observed live silence, or that live latency is fixe
 ## Qoder subscription reviewer (explicit opt-in)
 
 Use `--channel qoder --model kimi-k3.1-pro` with the formal `review.py plan|diff`
-entry. Existing `codex_relay.review_channel=qoder` also selects it; no new user
-configuration keys are needed. Omitted `--model` defaults to `kmodel_latest`;
+entry. Existing `codex_relay.review_channel=qoder` also selects it.
+Omitted `--model` defaults to `kmodel_latest`;
 `kimi-k3.1-pro` is canonical; `kimi-k3` and `kmodel_latest` remain compatible
 input aliases. All three request CLI model
 `kmodel_latest`. Init and every assistant message must report exactly `Kimi-K3.1-Pro`; old `Kimi-K3` is rejected.
 These are CLI identity claims, not proof of internal backend routing. Qoder uses
 the existing subscription login; it neither reads Qwen credentials nor changes
 the user's Qoder default model or login configuration. No automatic fallback; bounded stage retry follows same-source `core/MODEL_RETRY.md`.
+
+Set the optional effort in the ai-anti JSON configuration.
+
+```json
+{"codex_relay": {"qoder_review_effort": "high"}}
+```
+
+Use exact values `high` or `max`. Omit the key or set it to `null` to use Qoder's default.
+All Qoder stages and retries pass the configured value as `--reasoning-effort`.
+The review manifest records the request as `requested_reasoning_effort`.
 
 Before formal Qoder calls with known restricted host networking, follow same-source
 `core/CLI_DISCIPLINE.md` → “Qoder 宿主联网权限”. CLI `dont_ask` governs material tools,

@@ -36,6 +36,7 @@
   },
   "codex_relay": {
     "review_channel": "claude",
+    "qoder_review_effort": null,
     "qwen_token_plan_review": null,
     "secondary_model": null,
     "qwen_executor": "claude",

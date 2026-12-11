@@ -33,7 +33,11 @@ class QoderReviewTests(thin.ThinReviewTests):
         self.assertEqual(self.calls(),[])
 
     def test_formal_plan_diff_and_alias(self):
-        for version, queue in (('1.1.74', ''), ('1.1.77', ''), ('1.1.77', '1')):
+        for version, queue, effort in (('1.1.74', '', None), ('1.1.77', '', 'high'), ('1.1.77', '1', 'max')):
+            config = {'review_channel': 'qoder'}
+            if effort is not None:
+                config['qoder_review_effort'] = effort
+            self.write_config({'codex_relay': config})
             for mode in ('plan', 'diff'):
                 r, out = self.run_review(mode, extra=['--channel', 'qoder', '--model', 'kimi-k3.1-pro'],
                                          env_extra={'FAKE_VERSION': version, 'FAKE_INIT_VERSION': version,
@@ -52,11 +56,61 @@ class QoderReviewTests(thin.ThinReviewTests):
                     self.assertEqual(stage['credits'], .25)
                     self.assertEqual(stage['read_recoveries'], [])
                     self.assertEqual(stage['visible_context']['agents'], ['Explore'])
+                calls = self.calls()[-len(m['stages']):]
+                effort_args = ['--reasoning-effort', effort] if effort else []
+                for flags in (m['capabilities']['review_flags'], *(call['argv'] for call in calls)):
+                    self.assertEqual(flags.count('--reasoning-effort'), bool(effort))
+                    if effort:
+                        idx = flags.index('--reasoning-effort')
+                        self.assertEqual(flags[idx:idx + 2], effort_args)
+                for record in (m, json.loads((out / 'status.json').read_text())):
+                    if effort:
+                        self.assertEqual(record['requested_reasoning_effort'], effort)
+                    else:
+                        self.assertNotIn('requested_reasoning_effort', record)
                 if mode == 'plan':
-                    calls = self.calls()[-2:]
                     self.assertNotIn('Handle zero denominator', ''.join(calls[0]['files'].values()))
                     self.assertIn('Handle zero denominator', ''.join(calls[1]['files'].values()))
                     self.assertIn('FAKE REPORT', ''.join(calls[1]['files'].values()))
+
+    def test_effort_validation_and_channel_override(self):
+        version_audit = self.base / 'qoder-version-called'
+        for invalid in ('', 'High', 'max ', 'medium', True, 1, [], {}):
+            with self.subTest(invalid=invalid):
+                self.write_config({'codex_relay': {'review_channel': 'qoder', 'qoder_review_effort': invalid}})
+                r, _ = self.run_review(env_extra={'FAKE_QODER_VERSION_AUDIT': str(version_audit)})
+                self.assertEqual(r.returncode, 2)
+                self.assertIn('codex_relay.qoder_review_effort', r.stderr)
+                self.assertIn('high', r.stderr)
+                self.assertIn('max', r.stderr)
+                self.assertFalse(version_audit.exists())
+                self.assertFalse(self.calls())
+        r, out = self.run_review(extra=['--channel', 'claude'])
+        self.assert_success(r, out)
+        self.assertNotIn('requested_reasoning_effort', self.manifest(out))
+
+    def test_effort_rejection_does_not_fall_back(self):
+        self.write_config({'codex_relay': {'review_channel': 'qoder', 'qoder_review_effort': 'max'}})
+        r, out = self.run_review('plan', env_extra={'FAKE_QODER_REJECT_EFFORT': '1'})
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(len(self.calls()), 1)
+        status = json.loads((out / 'status.json').read_text())
+        self.assertIn('1.1.74', status['error'])
+        self.assertIn('--reasoning-effort max', status['error'])
+
+    def test_effort_retained_on_retry(self):
+        import review
+        from test_review_retry import Clock, FormalRetryTests
+
+        self.write_config({'codex_relay': {'review_channel': 'qoder', 'qoder_review_effort': 'high'}})
+        out = self.base / 'retry-out'
+        args = ['diff', '--repo', str(self.repo), '--files', 'app.py', '--scale', 'fixture', '--out', str(out)]
+        env = dict(self.env, FAKE_RETRY_STATE=str(self.base / 'retry-state'), FAKE_RETRY_STAGE='review')
+        self.assertEqual(FormalRetryTests().invoke(review, args, env, Clock()), 0)
+        self.assertEqual(len(self.calls()), 2)
+        for call in self.calls():
+            argv = call['argv']
+            self.assertEqual(argv[argv.index('--reasoning-effort') + 1], 'high')
 
     def test_verified_isolation_flags_and_environment(self):
         r, out = self.run_review(env_extra={'ANTHROPIC_API_KEY': 'wrong', 'OPENAI_API_KEY': 'wrong',

@@ -153,7 +153,9 @@ def main():
         env = child_environment(channel)  # No credential reads in prepare-only.
         runner, preflight, executor = run_stage, capability, 'claude'
         if channel['channel'] == 'qoder':
-            from review_qoder import run_stage as runner, capability as preflight
+            from review_qoder import run_stage as runner, capability as qoder_capability
+            effort = channel['requested_reasoning_effort']
+            preflight = partial(qoder_capability, reasoning_effort=effort)
             executor = 'qodercli'
         elif channel.get('executor') == 'codex':
             from review_codex import run_stage as codex_run, capability as preflight
@@ -162,10 +164,12 @@ def main():
         cli = shutil.which(executor)
         if not cli:
             raise RunError(executor + ' not found on PATH')
-        runner = stage_runner(runner, args.max_retries)
         manifest['capabilities'] = preflight(cli, logs, env=env, material_config=mcp_config(initial_registry) if initial_registry else None)
         warnings.extend(manifest['capabilities'].get('warnings', []))
         manifest['cli_version'] = manifest['capabilities']['cli_version']
+        if channel['channel'] == 'qoder':
+            runner = partial(runner, reasoning_effort=effort, cli_version=manifest['cli_version'])
+        runner = stage_runner(runner, args.max_retries)
         warning = compat_warning(manifest['cli_version'], 'qoder' if executor == 'qodercli' else executor)
         if warning:
             warnings.append(warning)

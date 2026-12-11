@@ -108,12 +108,16 @@ def resolve(config, channel, model, repo, families, executor=None, responses_url
         return {'channel': channel, 'requested_model': model, 'configured_model': model,
                 'cli_model': model, 'pattern': families[model]}
     if channel == 'qoder':
+        key = 'codex_relay.qoder_review_effort'
+        effort = lookup(config, key)
+        if effort is not None and (not isinstance(effort, str) or effort not in ('high', 'max')):
+            raise ConfigError(key + ' must be high, max or null')
         model = 'kmodel_latest' if model is None else model
         if model not in ('kimi-k3.1-pro', 'kimi-k3', 'kmodel_latest'):
             raise ConfigError('Qoder supports only kimi-k3.1-pro, kimi-k3 or kmodel_latest (Kimi-K3.1-Pro)')
         return {'channel': channel, 'requested_model': model, 'configured_model': 'Kimi-K3.1-Pro',
                 'cli_model': 'kmodel_latest', 'executor': 'qoder', 'wire_api': 'qoder-cli',
-                'pattern': re.compile(re.escape('Kimi-K3.1-Pro'))}
+                'requested_reasoning_effort': effort, 'pattern': re.compile(re.escape('Kimi-K3.1-Pro'))}
     from token_plan_transport import attach
     return attach(config, qwen_route(config, model, repo, executor, responses_url), repo)
 
@@ -163,6 +167,8 @@ def evidence(channel):
     for key in ('service', 'relay', 'route_channel', 'legacy_selection'):
         if key in channel:
             value[key] = channel[key]
+    if channel.get('requested_reasoning_effort') is not None:
+        value['requested_reasoning_effort'] = channel['requested_reasoning_effort']
     if channel.get('_transport') and 'token_plan_accounts' in channel:
         value['token_plan_accounts'] = channel['_transport'].evidence()
     return value

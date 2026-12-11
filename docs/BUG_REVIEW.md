@@ -20,6 +20,15 @@ Claude 支持既有模型别名，Qoder
 `--config-base` 默认为调用 cwd，只用于相对凭证路径；它不授权读取该目录其他材料。
 无 Git 目录直接调用即可，不初始化仓库、不读取 HEAD。
 
+问题评审的两个 Qoder 阶段及其重试共用同一配置。
+
+```json
+{"codex_relay": {"qoder_review_effort": "max"}}
+```
+
+仅接受 `high` 或 `max`，省略或设为 `null` 时使用 Qoder 默认档位。评审记录中的
+`requested_reasoning_effort` 表示请求的档位。CLI 拒绝该参数时，评审报错。
+
 bundle 是调用方准备的普通绝对目录，只读 manifest 声明的本地 UTF-8 文本，不接受 URL 或自动下载。
 例 `manifest.json`（所有字段必须提供，无未知字段或重复 JSON key）：
 

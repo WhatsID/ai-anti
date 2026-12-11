@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from functools import partial
 import hashlib
 import json
 import os
@@ -295,22 +296,25 @@ def main(argv=None):
         executor = "codex" if codex_executor else "claude"
         stage_run, preflight = run_stage, capability
         if channel['channel'] == 'qoder':
-            from review_qoder import run_stage as stage_run, capability as preflight
+            from review_qoder import run_stage as stage_run, capability as qoder_capability
+            effort = channel['requested_reasoning_effort']
+            preflight = partial(qoder_capability, reasoning_effort=effort)
             executor = 'qodercli'
         if codex_executor:
-            from functools import partial
             from review_codex import run_stage as codex_run, capability as preflight
             stage_run = partial(codex_run, channel=channel)
             warnings.append("Codex Responses 模型证据仅为 requested_only；actual_model=null，服务端路由身份未证实。")
         claude = shutil.which(executor)
         if not claude:
             raise RunError(executor + " not found on PATH")
-        stage_run = stage_runner(stage_run, args.max_retries)
         manifest["capabilities"] = preflight(claude, logs, env=env, material_config=mcp_config(initial_registry_path) if initial_registry_path else None)
         if codex_executor:
             warnings.extend(manifest["capabilities"].get("warnings", []))
         manifest["warnings"] = warnings
         manifest["cli_version"] = manifest["capabilities"]["cli_version"]
+        if channel['channel'] == 'qoder':
+            stage_run = partial(stage_run, reasoning_effort=effort, cli_version=manifest['cli_version'])
+        stage_run = stage_runner(stage_run, args.max_retries)
         warning = compat_warning(manifest["cli_version"], 'qoder' if executor == 'qodercli' else executor)
         if warning:
             warnings.append(warning)

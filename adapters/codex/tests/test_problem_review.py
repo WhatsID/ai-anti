@@ -92,7 +92,10 @@ class ProblemReviewTests(unittest.TestCase):
         output=self.run_review('--channel','claude')
         self.assertEqual(json.loads((output / 'findings.json').read_text())['findings'][0]['evidence_ids'],['E1'])
     def test_qoder_fixture(self):
-        for version, queue in (('1.1.74', ''), ('1.1.77', ''), ('1.1.77', '1')):
+        self.config()
+        path = self.home / '.config/ai-anti/config.json'
+        for version, queue, effort in (('1.1.74', '', None), ('1.1.77', '', 'high'), ('1.1.77', '1', 'max')):
+            path.write_text(json.dumps({'codex_relay': {'qoder_review_effort': effort}}))
             self.env.update(FAKE_VERSION=version, FAKE_INIT_VERSION=version, FAKE_QODER_QUEUE=queue)
             output=self.run_review('--channel','qoder','--model','kimi-k3.1-pro')
             manifest=json.loads((output / 'manifest.json').read_text())
@@ -100,6 +103,14 @@ class ProblemReviewTests(unittest.TestCase):
             self.assertEqual(manifest['actual_model'],'Kimi-K3.1-Pro')
             self.assertEqual(json.loads((output / 'status.json').read_text())['status'], 'completed')
             calls=[json.loads(line) for line in self.audit.read_text().splitlines()][-2:]
+            for call in calls:
+                argv = call['argv']
+                if effort:
+                    self.assertEqual(argv[argv.index('--reasoning-effort') + 1], effort)
+                    self.assertEqual(manifest['requested_reasoning_effort'], effort)
+                else:
+                    self.assertNotIn('--reasoning-effort', argv)
+                    self.assertNotIn('requested_reasoning_effort', manifest)
             self.assertNotIn('ANALYSIS-SECRET', ''.join(calls[0]['files'].values()))
             self.assertIn('ANALYSIS-SECRET', ''.join(calls[1]['files'].values()))
             self.assertIn((output / 'independent.md').read_text(), ''.join(calls[1]['files'].values()))

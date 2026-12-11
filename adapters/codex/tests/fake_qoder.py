@@ -7,6 +7,8 @@ import sys
 
 args = sys.argv[1:]
 if '--version' in args:
+    if os.environ.get('FAKE_QODER_VERSION_AUDIT'):
+        Path(os.environ['FAKE_QODER_VERSION_AUDIT']).touch()
     print(os.environ.get('FAKE_VERSION', '1.1.74'))
     raise SystemExit(0)
 
@@ -22,6 +24,9 @@ with open(os.environ['FAKE_AUDIT'], 'a') as audit:
         'env': {key: os.environ[key] for key in ('QODER_TEST', 'HTTPS_PROXY') if key in os.environ},
         'forbidden_provider_env_present': any(key.startswith(('ANTHROPIC_', 'OPENAI_'))
                                                for key in os.environ)}) + '\n')
+if os.environ.get('FAKE_QODER_REJECT_EFFORT') and '--reasoning-effort' in args:
+    sys.exit('unknown option --reasoning-effort')
+
 tool = 'mcp__materials__read_material'
 events = [{'type': 'system', 'subtype': 'init', 'tools': [tool],
            'mcp_servers': [{'name': 'materials', 'status': 'connected'}],
