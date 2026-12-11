@@ -40,7 +40,7 @@ enum SettingsSummary {
         }
         let model: String
         switch draft.channel {
-        case "qoder": model = "Kimi-K3.1-Pro"
+        case "qoder": model = draft.qoderReviewLabel
         case "codex": model = draft.reviewerModel.isEmpty ? "CLI 默认" : draft.reviewerModel
         case Draft.qwenTokenPlanChannel: model = draft.missingQwenTokenPlanReview ? "未配置" : draft.reviewModel
         default: model = draft.reviewModel.isEmpty ? "未指定" : draft.reviewModel
@@ -153,7 +153,7 @@ struct SettingsView: View {
     private var reviewModelID: String {
         if model.draft.host == "agy" { return model.draft.agyReviewSelectedModel }
         if model.draft.missingOfficialReview { return "未配置" }
-        return model.draft.channel == "qoder" ? "kmodel_latest" : model.draft.channel == "codex" ? (model.draft.reviewerModel.isEmpty ? "CLI 默认" : model.draft.reviewerModel) : model.draft.reviewModel
+        return model.draft.channel == "codex" ? (model.draft.reviewerModel.isEmpty ? "CLI 默认" : model.draft.reviewerModel) : model.draft.reviewModel
     }
     private var implementationVendor: Binding<String> {
         $model.draft.selectedImplementationService
@@ -338,8 +338,8 @@ struct SettingsView: View {
                                 TextField("评审模型 ID", text: $model.draft.qwenModel).disabled(isSolo)
                             }
                         } else {
-                            modelPicker("评审模型", selection: model.draft.channel == "qoder" ? .constant("kmodel_latest") : $model.draft.reviewModel, options: model.reviewerOptions)
-                                .disabled(isSolo || model.draft.channel == "qoder" || model.draft.missingOfficialReview)
+                            modelPicker("评审模型", selection: $model.draft.reviewModel, options: model.reviewerOptions)
+                                .disabled(isSolo || model.draft.missingOfficialReview)
                         }
                         if let official = model.draft.activeOfficialReview {
                             field("评审服务地址（Responses）") {
@@ -386,7 +386,7 @@ struct SettingsView: View {
                                 note("此配置沿用共享 API 服务与凭证。两个协议地址独立保存。")
                             }
                         } else if model.draft.channel == "qoder" {
-                            note("使用现有 Qoder CLI 登录；登录状态未检测。当前固定 Kimi-K3.1-Pro；仅支持 Codex 主模型。")
+                            note("使用现有 Qoder CLI 登录；登录状态未检测。仅支持 Codex 主模型。GLM-5.4 需要 qodercli 1.1.77。")
                         }
                         field("评审执行器") {
                             Picker("评审执行器", selection: .constant(model.draft.channel)) {

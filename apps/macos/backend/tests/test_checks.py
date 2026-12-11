@@ -1056,6 +1056,7 @@ echo 'codex-cli 0.169.1'
             if '--channel' in argv:
                 self.assertEqual(argv[argv.index('--channel')+1], 'qoder')
                 self.assertEqual(argv[argv.index('--model')+1], 'kimi-k3.1-pro')
+                self.assertEqual(argv[argv.index('--config')+1], str(store.paths['ai']))
                 self.assertEqual(argv[argv.index('--timeout')+1], '321')
                 self.assertEqual(argv[argv.index('--idle-timeout')+1], '45')
                 self.assertEqual(kwargs['timeout'], 381); self.assertEqual(kwargs['limit'], 2*1024*1024)
@@ -1069,10 +1070,68 @@ echo 'codex-cli 0.169.1'
             for side in (0,1):
                 if (key == 'mode' and side == 0) or (key == 'completed' and side == 1): continue
                 pair = [dict(good),dict(good)]; pair[side][key] = bad
-                with self.subTest(key=key, side=side), self.assertRaises(ValueError): checks.qoder_evidence(*pair)
+                with self.subTest(key=key, side=side), self.assertRaises(ValueError): checks.qoder_evidence(*pair, checks.qoder_models.KIMI)
         def no_evidence(argv, cwd, log, **kwargs): return 0
         with patch('checks.discover',return_value='/usr/bin/true'), patch('checks.run',side_effect=no_evidence):
             with self.assertRaisesRegex(checks.CheckError,'证据'): checks.real(store,str(ROOT),timeout=1)
+
+    def test_glm_qoder_checks_use_saved_model_and_verify_each_evidence_file(self):
+        store = Store(self.root/'glm-home')
+        snap = store.read()
+        store.save(dict(snap['values'], host='codex', channel='qoder', qoder_review_model='glm-5.4'),
+                   snap['fingerprints'])
+        good = dict(status='completed', completed=True, mode='diff', channel='qoder', executor='qoder',
+                    wire_api='qoder-cli', requested_model='glm-5.4', actual_model='GLM-5.4')
+        files = {'status': dict(good), 'manifest': dict(good)}
+        version = '1.1.77'
+
+        def fake_run(argv, cwd, log, **kwargs):
+            if '--version' in argv:
+                log.write_text(version)
+            if '--channel' in argv:
+                self.assertEqual(argv[argv.index('--model')+1], 'glm-5.4')
+                self.assertEqual(argv[argv.index('--config')+1], str(store.paths['ai']))
+                out = Path(argv[argv.index('--out')+1]); out.mkdir()
+                for name, data in files.items():
+                    (out/(name+'.json')).write_text(json.dumps(data))
+            return 0
+
+        with patch('checks.discover', return_value='/usr/bin/true'), patch('checks.run', side_effect=fake_run):
+            self.assertIn('Qoder · GLM-5.4', checks.local(store, str(ROOT))['message'])
+            self.assertEqual(checks.real(store, str(ROOT))['actual_model'], 'GLM-5.4')
+            for record in files.values():
+                for key, value in (('requested_model', 'kimi-k3.1-pro'), ('actual_model', 'Kimi-K3.1-Pro')):
+                    record[key] = value
+                    with self.assertRaisesRegex(checks.CheckError, '证据'):
+                        checks.real(store, str(ROOT))
+                    record[key] = good[key]
+            version = '1.1.74'
+            with self.assertRaisesRegex(checks.CheckError, 'GLM-5.4.*1.1.77'):
+                checks.local(store, str(ROOT))
+
+    def test_desktop_retains_glm_queue_log_on_formal_failure(self):
+        store = Store(self.root/'glm-home')
+        snap = store.read()
+        store.save(dict(snap['values'], host='codex', channel='qoder', qoder_review_model='glm-5.4'),
+                   snap['fingerprints'])
+        raw = b'{"type":"system","subtype":"model_queue_status","model_key":"glm-5.4"}\n'
+
+        def fake_run(argv, cwd, log, **kwargs):
+            if '--channel' not in argv:
+                return 0
+            out = Path(argv[argv.index('--out')+1])
+            (out/'logs').mkdir(parents=True)
+            (out/'logs/review.jsonl').write_bytes(raw)
+            (out/'status.json').write_text(json.dumps(dict(failure_kind='unverified_qoder_queue')))
+            return 2
+
+        with patch('checks.discover', return_value='/usr/bin/true'), patch('checks.run', side_effect=fake_run):
+            with self.assertRaisesRegex(checks.CheckError, '排队通知缺少已验证的队列键') as caught:
+                checks.real(store, str(ROOT))
+        retained = Path(str(caught.exception).split('原始日志：')[-1])
+        self.addCleanup(retained.unlink)
+        self.assertEqual(retained.read_bytes(), raw)
+        self.assertEqual(retained.stat().st_mode & 0o777, 0o600)
 
     def test_isolated_store_budgets_save_and_profile_roundtrip(self):
         store = self.api_store()

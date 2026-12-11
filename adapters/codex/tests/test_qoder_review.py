@@ -102,15 +102,80 @@ class QoderReviewTests(thin.ThinReviewTests):
         import review
         from test_review_retry import Clock, FormalRetryTests
 
-        self.write_config({'codex_relay': {'review_channel': 'qoder', 'qoder_review_effort': 'high'}})
+        self.write_config({'codex_relay': {'review_channel': 'qoder', 'qoder_review_effort': 'high',
+                                           'qoder_review_model': 'glm-5.4'}})
         out = self.base / 'retry-out'
         args = ['diff', '--repo', str(self.repo), '--files', 'app.py', '--scale', 'fixture', '--out', str(out)]
-        env = dict(self.env, FAKE_RETRY_STATE=str(self.base / 'retry-state'), FAKE_RETRY_STAGE='review')
+        env = dict(self.env, FAKE_VERSION='1.1.77',
+                   FAKE_RETRY_STATE=str(self.base / 'retry-state'), FAKE_RETRY_STAGE='review')
         self.assertEqual(FormalRetryTests().invoke(review, args, env, Clock()), 0)
         self.assertEqual(len(self.calls()), 2)
         for call in self.calls():
             argv = call['argv']
             self.assertEqual(argv[argv.index('--reasoning-effort') + 1], 'high')
+            self.assertEqual(argv[argv.index('--model') + 1], 'GLM-5.4')
+        self.assertEqual(self.manifest(out)['actual_model'], 'GLM-5.4')
+
+    def test_glm_routes_saved_selection_and_explicit_overrides(self):
+        self.write_config({'codex_relay': {'review_channel': 'qoder', 'qoder_review_model': 'glm5.4',
+                                           'qoder_review_effort': 'max'}})
+        env = {'FAKE_VERSION': '1.1.77'}
+        for mode in ('plan', 'diff'):
+            r, out = self.run_review(mode, env_extra=env)
+            self.assert_success(r, out)
+            manifest = self.manifest(out)
+            records = (manifest, json.loads((out / 'status.json').read_text()))
+            for record in records:
+                self.assertEqual((record['requested_model'], record['actual_model']), ('glm-5.4', 'GLM-5.4'))
+            self.assertEqual(set(manifest['stages']), {'inventory', 'review'} if mode == 'plan' else {'review'})
+            for call in self.calls()[-len(manifest['stages']):]:
+                args = call['argv']
+                self.assertEqual(args[args.index('--model') + 1], 'GLM-5.4')
+                self.assertEqual(args[args.index('--reasoning-effort') + 1], 'max')
+        r, out = self.run_review(extra=['--model', 'kimi-k3'], env_extra=env)
+        self.assert_success(r, out)
+        self.assertEqual(self.manifest(out)['requested_model'], 'kimi-k3')
+        self.assertEqual(self.manifest(out)['actual_model'], 'Kimi-K3.1-Pro')
+
+        self.write_config({'codex_relay': {'review_channel': 'qoder', 'qoder_review_model': []}})
+        r, _ = self.run_review(extra=['--prepare-only'])
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('codex_relay.qoder_review_model', r.stderr)
+        for options in (['--model', 'glm5.4'], ['--channel', 'claude']):
+            r, out = self.run_review(extra=[*options, '--prepare-only'])
+            self.assert_success(r, out, 'prepared')
+
+    def test_glm_rejects_old_cli_and_model_switches(self):
+        extra = ['--model', 'glm-5.4']
+        r, out = self.run_review(extra=extra, env_extra={'FAKE_VERSION': '1.1.74'})
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('unsupported Qoder CLI version', (out / 'status.json').read_text())
+        self.assertEqual(self.calls(), [])
+        for field, value, message in (
+            ('FAKE_INIT_VERSION', '1.1.74', 'unsafe or missing Qoder init'),
+            ('FAKE_INIT_MODEL', 'Kimi-K3.1-Pro', 'unsafe or missing Qoder init'),
+            ('FAKE_ASSISTANT_MODEL', 'Kimi-K3.1-Pro', 'unexpected assistant model'),
+        ):
+            with self.subTest(field=field):
+                r, out = self.run_review(extra=extra, env_extra={'FAKE_VERSION': '1.1.77', field: value})
+                self.assertEqual(r.returncode, 2)
+                self.assertIn(message, (out / 'status.json').read_text())
+
+    def test_glm_complete_queue_line_stops_before_idle_or_second_stage(self):
+        r, out = self.run_review('plan', extra=['--model', 'glm-5.4', '--timeout', '10', '--idle-timeout', '5'],
+                                 env_extra={'FAKE_VERSION': '1.1.77', 'FAKE_QODER_QUEUE': 'hang',
+                                            'FAKE_QUEUE_KEY': 'GLM-5.4'})
+        self.assertEqual(r.returncode, 2)
+        status = json.loads((out / 'status.json').read_text())
+        self.assertEqual(status['failure_kind'], 'unverified_qoder_queue')
+        self.assertIn('no verified queue key', status['error'])
+        raw = (out / 'logs/inventory.attempt1.jsonl').read_bytes()
+        notice = next((line for line in raw.splitlines(keepends=True)
+                       if line.endswith(b'\n') and b'"subtype": "model_queue_status"' in line), None)
+        self.assertIsNotNone(notice)
+        self.assertEqual(json.loads(notice)['model_key'], 'GLM-5.4')
+        self.assertEqual(len(self.calls()), 1)
+        self.assertNotIn('actual_model', status)
 
     def test_verified_isolation_flags_and_environment(self):
         r, out = self.run_review(env_extra={'ANTHROPIC_API_KEY': 'wrong', 'OPENAI_API_KEY': 'wrong',
@@ -136,7 +201,7 @@ class QoderReviewTests(thin.ThinReviewTests):
         for model in ('opus', 'auto', 'ultimate', 'Kimi-K3.1-Pro', ''):
             r, _ = self.run_review(extra=['--model', model, '--prepare-only'])
             self.assertNotEqual(r.returncode, 0)
-            self.assertIn('Qoder supports only', r.stderr)
+            self.assertIn('codex_relay.qoder_review_model', r.stderr)
         for alias in ('kimi-k3.1-pro', 'kimi-k3', 'kmodel_latest'):
             r, out = self.run_review(extra=['--model', alias, '--prepare-only'])
             self.assert_success(r, out, 'prepared')

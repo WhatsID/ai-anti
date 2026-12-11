@@ -30,10 +30,10 @@ class QoderProtocolTests(materials.MaterialIds):
         events[-1].update(stop_reason='end_turn', total_credits=.1)
         return events
 
-    def check(self, events, code=0):
+    def check(self, events, code=0, requested='kmodel_latest', expected='Kimi-K3.1-Pro'):
         self.log.write_text(''.join(json.dumps(e) + '\n' for e in events))
-        return validate(self.log, code, 'kmodel_latest', self.stage,
-                        expected_model='Kimi-K3.1-Pro', required=[v['path'] for v in
+        return validate(self.log, code, requested, self.stage,
+                        expected_model=expected, required=[v['path'] for v in
                         self.registry['materials'].values()], registry=self.registry)
 
     def test_retryable_terminal_after_safe_prefix(self):
@@ -91,6 +91,30 @@ class QoderProtocolTests(materials.MaterialIds):
 
     def test_queue_notifications_preserve_material_reads(self):
         self.assertEqual(len(self.check(self.queued_events())['complete_reads']), 2)
+
+    def test_glm_empty_and_lf_only_material_requires_both_receipts(self):
+        events, lf_result = self.material_events('\n\n')
+        events[0]['model'] = 'GLM-5.4'
+        for event in events:
+            if event['type'] == 'assistant':
+                event['message']['model'] = 'GLM-5.4'
+        lf_result['message']['content'][0]['content'] = '(' + TOOL + ' completed with no output)'
+        glm = dict(requested='GLM-5.4', expected='GLM-5.4')
+        self.assertEqual(len(self.check(events, **glm)['complete_reads']), 3)
+        for broken in (None, [{'type': 'text', 'text': ''}]):
+            with self.subTest(broken=broken), self.assertRaisesRegex(RunError, 'frozen snapshot'):
+                lf_result['tool_use_result'] = broken
+                self.check(events, **glm)
+        lf_result['tool_use_result'] = [{'type': 'text', 'text': '\n\n'}]
+        empty = next(e for e in events if e.get('tool_use_result') == [{'type': 'text', 'text': ''}])
+        without_empty = [event for event in events if event is not empty]
+        with self.assertRaisesRegex(RunError, 'mandatory material'):
+            self.check(without_empty, **glm)
+        for key in ('kmodel_latest', 'GLM-5.4', 'glm-5.4', None):
+            notification = self.queue()
+            notification['model_key'] = key
+            with self.subTest(key=key), self.assertRaisesRegex(RunError, 'no verified queue key'):
+                self.check([events[0], notification, *events[1:]], **glm)
 
     def test_queue_shape_version_session_and_original_guards(self):
         cases = []

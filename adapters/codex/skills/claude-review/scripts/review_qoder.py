@@ -4,7 +4,8 @@ import json
 import time
 
 from review_materials import load_registry, mcp_config, TOOL
-from review_qoder_protocol import validate, SUPPORTED_VERSIONS
+from qoder_review_models import KIMI, cli_selection
+from review_qoder_protocol import validate, reject_unverified_queue
 from review_runner import execute, RunError
 from review_qoder_network import diagnose
 
@@ -25,12 +26,13 @@ def flags(config, reasoning_effort=None):
     return args
 
 
-def capability(cli, out, env=None, material_config=None, *, reasoning_effort=None):
+def capability(cli, out, env=None, material_config=None, *, reasoning_effort=None, model=KIMI.cli_model):
     path = out / 'version.txt'
     code = execute([cli, '--version'], out, path, 20, 15, 65536, env=env)
     data = path.read_bytes()
     version = data.decode('utf-8').strip()
-    if code or version not in SUPPORTED_VERSIONS:
+    selected = cli_selection(model, RunError)
+    if code or version not in selected.versions:
         raise RunError('unsupported Qoder CLI version: ' + version)
     # Several verified isolation flags are hidden from --help. Runtime init gates
     # are authoritative; unknown versions cannot inherit this capability claim.
@@ -50,7 +52,9 @@ def run_stage(cli, cwd, prompt, logfile, model, timeout, idle, cap, families=Non
     args += flags(mcp_config(registry_path), reasoning_effort)
     started = time.time()
     deadline = time.monotonic() + timeout
-    code = execute(args, cwd, logfile, timeout, idle, cap, env=env)
+    selected = cli_selection(model, RunError)
+    monitor = {} if selected.queue_key else {'on_line': reject_unverified_queue}
+    code = execute(args, cwd, logfile, timeout, idle, cap, env=env, **monitor)
     try:
         result = validate(logfile, code, model, cwd, families, expected_model, required, registry)
     except RunError as exc:

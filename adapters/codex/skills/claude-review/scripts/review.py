@@ -18,6 +18,7 @@ from review_material import (MaterialError, diff_material, enforce_limit, full_g
 from review_runner import MODEL_FAMILIES, RunError, capability, run_stage
 from review_retry import stage_runner, attempt_summary
 from ai_anti_config import ConfigError, load as load_config, model_families, review_limits
+from qoder_review_models import MODEL_HELP
 from review_channels import resolve, evidence, child_environment
 from token_plan_transport import Transport
 from review_chunks import chunk_stage, chunk_file, required_files, source_labels
@@ -136,7 +137,7 @@ def parser(families=None):
     result.add_argument("--qwen-executor", choices=("claude", "codex"))
     result.add_argument("--responses-base-url")
     result.add_argument("--model", default=None, help="Claude aliases: " +
-                        ','.join(sorted(families or MODEL_FAMILIES)) + "; Qoder: kimi-k3.1-pro (aliases: kimi-k3,kmodel_latest)")
+                        ','.join(sorted(families or MODEL_FAMILIES)) + "; " + MODEL_HELP)
     result.add_argument("--timeout", type=int, default=None)
     result.add_argument("--max-retries", type=int, choices=(0, 1, 2), default=2)
     result.add_argument("--idle-timeout", type=int, default=None)
@@ -298,7 +299,7 @@ def main(argv=None):
         if channel['channel'] == 'qoder':
             from review_qoder import run_stage as stage_run, capability as qoder_capability
             effort = channel['requested_reasoning_effort']
-            preflight = partial(qoder_capability, reasoning_effort=effort)
+            preflight = partial(qoder_capability, reasoning_effort=effort, model=channel['cli_model'])
             executor = 'qodercli'
         if codex_executor:
             from review_codex import run_stage as codex_run, capability as preflight

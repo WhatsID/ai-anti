@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 
 from ai_anti_config import ConfigError, _relay_routes, agy_review, claude_review_tier, lookup
 
+from qoder_review_models import MODEL_KEY, KIMI, select as qoder_selection
+
 CONFLICTS = ('ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL',
              'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY')
 OFFICIAL_TIERS = ('official_api', 'qwen_token_plan')
@@ -112,12 +114,13 @@ def resolve(config, channel, model, repo, families, executor=None, responses_url
         effort = lookup(config, key)
         if effort is not None and (not isinstance(effort, str) or effort not in ('high', 'max')):
             raise ConfigError(key + ' must be high, max or null')
-        model = 'kmodel_latest' if model is None else model
-        if model not in ('kimi-k3.1-pro', 'kimi-k3', 'kmodel_latest'):
-            raise ConfigError('Qoder supports only kimi-k3.1-pro, kimi-k3 or kmodel_latest (Kimi-K3.1-Pro)')
-        return {'channel': channel, 'requested_model': model, 'configured_model': 'Kimi-K3.1-Pro',
-                'cli_model': 'kmodel_latest', 'executor': 'qoder', 'wire_api': 'qoder-cli',
-                'requested_reasoning_effort': effort, 'pattern': re.compile(re.escape('Kimi-K3.1-Pro'))}
+        requested = lookup(config, MODEL_KEY) if model is None else model
+        selected = qoder_selection(requested, ConfigError)
+        if requested is None or selected != KIMI:
+            requested = selected.selection
+        return {'channel': channel, 'requested_model': requested, 'configured_model': selected.actual_model,
+                'cli_model': selected.cli_model, 'executor': 'qoder', 'wire_api': 'qoder-cli',
+                'requested_reasoning_effort': effort, 'pattern': re.compile(re.escape(selected.actual_model))}
     from token_plan_transport import attach
     return attach(config, qwen_route(config, model, repo, executor, responses_url), repo)
 

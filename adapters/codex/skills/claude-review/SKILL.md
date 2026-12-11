@@ -255,15 +255,23 @@ that reasoning effort caused observed live silence, or that live latency is fixe
 
 ## Qoder subscription reviewer (explicit opt-in)
 
-Use `--channel qoder --model kimi-k3.1-pro` with the formal `review.py plan|diff`
-entry. Existing `codex_relay.review_channel=qoder` also selects it.
-Omitted `--model` defaults to `kmodel_latest`;
-`kimi-k3.1-pro` is canonical; `kimi-k3` and `kmodel_latest` remain compatible
-input aliases. All three request CLI model
-`kmodel_latest`. Init and every assistant message must report exactly `Kimi-K3.1-Pro`; old `Kimi-K3` is rejected.
-These are CLI identity claims, not proof of internal backend routing. Qoder uses
-the existing subscription login; it neither reads Qwen credentials nor changes
-the user's Qoder default model or login configuration. No automatic fallback; bounded stage retry follows same-source `core/MODEL_RETRY.md`.
+Select Qoder with `--channel qoder` or the saved `codex_relay.review_channel=qoder`
+for `review.py plan|diff` and `bug_review.py`. On this channel, explicit `--model`
+takes precedence over `codex_relay.qoder_review_model`; an omitted or null
+setting defaults to `kmodel_latest`. Invalid selections stop preparation.
+
+- `glm-5.4` (alias `glm5.4`) sends CLI model `GLM-5.4` and requires that same
+  identity. Only qodercli 1.1.77 is admitted for this selection.
+- `kimi-k3.1-pro`, `kimi-k3` and `kmodel_latest` all send CLI model
+  `kmodel_latest` and require `Kimi-K3.1-Pro`. Versions 1.1.74 and 1.1.77
+  remain admitted.
+
+Every stage validates the init and each non-synthetic assistant identity. The
+evidence establishes CLI identity; internal provider routing remains unobserved.
+On 1.1.77, Kimi retains its verified `kmodel_latest` queue notifications.
+For GLM-5.4, any queue notification ends the attempt immediately, with its
+raw log retained, because the queue key remains unverified. Qoder uses the
+existing login. Bounded stage retry follows same-source `core/MODEL_RETRY.md`.
 
 Set the optional effort in the ai-anti JSON configuration.
 
@@ -280,11 +288,9 @@ Before formal Qoder calls with known restricted host networking, follow same-sou
 not host networking. Validated generic CLI 500 stops after one attempt with bounded
 diagnostic evidence; it does not prove upstream failure or authorize a restart.
 
-Only the explicit `qodercli` versions 1.1.74 and 1.1.77 are admitted.
-The 1.1.74 hidden isolation flags were previously verified; 1.1.77 passed
-formal bug-review two-stage acceptance with Kimi-K3.1-Pro. Its plan/diff paths
-have offline coverage only. For either admitted version,
-the runtime init must still show empty skills/plugins, `dontAsk`, and exactly one
+The 1.1.74 hidden isolation flags were previously verified. Version 1.1.77 passed
+formal Kimi-K3.1-Pro Bug review and GLM-5.4 synthetic diff. See the compatibility
+record for model- and stage-specific evidence. The runtime init must still show empty skills/plugins, `dontAsk`, and exactly one
 connected materials server and `mcp__materials__read_material` tool. Hook events,
 unknown execution tools, permission denials and mismatched models fail closed.
 Native slash-command and agent names can remain visible; stage evidence records

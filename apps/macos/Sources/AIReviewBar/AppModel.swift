@@ -27,6 +27,11 @@ struct Draft: Equatable {
     var primaryModel = ""
     var channel = "codex"
     var reviewerModel = ""
+    var qoderReviewModel = ModelCatalog.defaultQoderReview.id
+    var qoderReviewOptions = [ModelCatalog.defaultQoderReview]
+    var qoderReviewLabel: String {
+        qoderReviewOptions.first { $0.id == qoderReviewModel }?.label ?? "配置无效"
+    }
     var activeAPI = "custom_api"
     var profiles = Dictionary(uniqueKeysWithValues: ReviewService.api.map { ($0, ServiceProfile.initial($0)) })
     var profile: ServiceProfile {
@@ -89,9 +94,11 @@ struct Draft: Equatable {
     var missingQwenTokenPlanReview: Bool { channel == Self.qwenTokenPlanChannel && reviewModel.isEmpty }
     var qwenModel: String { get { profile.model } set { profile.model = newValue } }
     var reviewModel: String {
-        get { activeOfficialReview?.model ?? (missingOfficialReview ? "" : qwenModel) }
+        get { channel == "qoder" ? qoderReviewModel : activeOfficialReview?.model ?? (missingOfficialReview ? "" : qwenModel) }
         set {
-            if channel == Self.qwenTokenPlanChannel {
+            if channel == "qoder" {
+                qoderReviewModel = newValue
+            } else if channel == Self.qwenTokenPlanChannel {
                 qwenTokenPlanReviewModels[host] = newValue.isEmpty ? nil : newValue
             } else if var selection = activeOfficialReview {
                 selection.model = newValue
@@ -535,7 +542,7 @@ struct Draft: Equatable {
         let detail: String
         switch saved.channel {
         case "codex": detail = saved.reviewerModel.isEmpty ? "CLI 默认" : saved.reviewerModel
-        case "qoder": detail = "Kimi-K3.1-Pro"
+        case "qoder": detail = saved.qoderReviewLabel
         case "qwen", ReviewService.officialChannel: detail = "Responses · " + saved.reviewModel
         case Draft.qwenTokenPlanChannel: detail = saved.reviewModel.isEmpty ? "未配置" : saved.reviewModel
         default: detail = saved.qwenModel
@@ -584,7 +591,11 @@ struct Draft: Equatable {
             return ModelCatalog.options("codex", preserving: [saved.agyReviewModel, draft.agyReviewModel],
                                         emptyLabel: "CLI 默认", codexModels: draft.codexModels)
         }
-        if draft.channel == "qoder" { return [ModelOption(id: "kmodel_latest", label: "Kimi-K3.1-Pro")] }
+        if draft.channel == "qoder" {
+            let options = draft.qoderReviewOptions
+            if options.contains(where: { $0.id == draft.qoderReviewModel }) { return options }
+            return [ModelOption(id: draft.qoderReviewModel, label: draft.qoderReviewLabel)] + options
+        }
         if draft.channel == "codex" {
             return ModelCatalog.options("codex", preserving: [saved.reviewerModel, draft.reviewerModel],
                                         emptyLabel: "CLI 默认", codexModels: draft.codexModels)
@@ -912,6 +923,13 @@ struct Draft: Equatable {
                 }
             }
         }
+        d.qoderReviewModel = v["qoder_review_model"] as? String ?? ModelCatalog.defaultQoderReview.id
+        if let options = v["qoder_review_models"] as? [[String: String]] {
+            d.qoderReviewOptions = options.compactMap { option in
+                guard let id = option["id"], let label = option["label"] else { return nil }
+                return ModelOption(id: id, label: label)
+            }
+        }
         d.reviewerModel = text("reviewer_model"); d.qwenModel = text("qwen_model"); d.secondaryModel = text("secondary_model"); d.tokenPlanImplementationModel = v["token_plan_implementation_model"] as? String ?? ModelCatalog.implementationGLM; d.implementationProvider = v["implementation_provider"] as? String ?? "codex"; d.mode = text("mode"); d.baseURL = text("base_url"); d.responsesBaseURL = text("responses_base_url")
         d.officialReview = RouteSelection(v["official_review"])
         d.claudeOfficialReview = RouteSelection(v["claude_official_review"])
@@ -1039,6 +1057,9 @@ struct Draft: Equatable {
             return
         }
         var values = draft.dictionary
+        if draft.qoderReviewModel != saved.qoderReviewModel {
+            values["qoder_review_model"] = draft.qoderReviewModel
+        }
         for (host, key) in [("claude", "claude_qwen_token_plan_review"), ("codex", "qwen_token_plan_review")] {
             let model = draft.qwenTokenPlanReviewModels[host]
             if model != saved.qwenTokenPlanReviewModels[host] {

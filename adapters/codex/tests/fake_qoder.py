@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 args = sys.argv[1:]
 if '--version' in args:
@@ -28,24 +29,35 @@ if os.environ.get('FAKE_QODER_REJECT_EFFORT') and '--reasoning-effort' in args:
     sys.exit('unknown option --reasoning-effort')
 
 tool = 'mcp__materials__read_material'
+actual = 'GLM-5.4' if option('--model') == 'GLM-5.4' else 'Kimi-K3.1-Pro'
 events = [{'type': 'system', 'subtype': 'init', 'tools': [tool],
            'mcp_servers': [{'name': 'materials', 'status': 'connected'}],
            'skills': [], 'plugins': [], 'permissionMode': 'dontAsk',
            'qodercli_version': os.environ.get('FAKE_INIT_VERSION', os.environ.get('FAKE_VERSION', '1.1.74')),
-           'model': os.environ.get('FAKE_INIT_MODEL', 'Kimi-K3.1-Pro'),
+           'model': os.environ.get('FAKE_INIT_MODEL', actual),
            'slash_commands': ['help', 'review'], 'agents': ['Explore']},
           {'type': 'system', 'subtype': 'artifacts_update', 'artifacts': []}]
 if os.environ.get('FAKE_QODER_QUEUE'):
     events[0]['session_id'] = 'fixture-session'
     def queue(status, request):
         return dict(type='system', subtype='model_queue_status', status=status,
-                    request_id=request, request_set_id='fixture-set', model_key='kmodel_latest',
+                    request_id=request, request_set_id='fixture-set',
+                    model_key=os.environ.get('FAKE_QUEUE_KEY', 'kmodel_latest'),
                     queue_type='p0', queue_count=0, wait_time_ms=0, queue_wait_elapsed_ms=0,
                     queue_max_wait_ms=3600000, service_available=True, uuid='fixture-' + request,
                     session_id='fixture-session')
     events.extend([queue('queued', 'first'), queue('queued', 'second')])
+    if os.environ.get('FAKE_QODER_QUEUE') == 'hang':
+        for event in events[:-2]:
+            print(json.dumps(event), flush=True)
+        notice = json.dumps(events[-2])
+        print(notice[:15], end='', flush=True)
+        time.sleep(.2)  # Exercise incremental line detection across separate writes.
+        print(notice[15:], flush=True)
+        time.sleep(30)
+        raise SystemExit(1)
 for mid, raw in materials.items():
-    events.append({'type': 'assistant', 'message': {'model': os.environ.get('FAKE_ASSISTANT_MODEL', 'Kimi-K3.1-Pro'), 'content': [
+    events.append({'type': 'assistant', 'message': {'model': os.environ.get('FAKE_ASSISTANT_MODEL', actual), 'content': [
         {'type': 'tool_use', 'id': 'call-' + mid, 'name': tool, 'input': {'id': mid}}]}})
     events.append({'type': 'user', 'message': {'content': [{'type': 'tool_result',
         'tool_use_id': 'call-' + mid,

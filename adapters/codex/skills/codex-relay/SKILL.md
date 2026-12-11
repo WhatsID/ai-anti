@@ -140,6 +140,11 @@ For `qwen_token_plan` or `official_api`, omit `--channel` to use the saved route
 `service: token_plan` selection. Check `route_channel` and disclose `legacy_selection: true`
 as the old configuration spelling. The separate tiers keep the subscription and vendor choices independent.
 An explicit `--channel qwen` selects the legacy Qwen profile and uses `plugins.qwen.model`.
+For the Qoder reviewer, resolve explicit `--model`, then
+`codex_relay.qoder_review_model`, then the existing Kimi default. GLM-5.4 uses
+`glm-5.4` and requires qodercli 1.1.77 plus exact GLM-5.4 stream identity.
+An observed GLM-5.4 queue notification stops the run and retains the raw log
+because its queue key remains unverified.
 Claude defaults to Opus; Fable requires explicit `--model fable`. This is the real
 two-stage review, and neither path automatically falls back. Require `status.json: completed`, `manifest.json: mode=plan`, complete
 inventory, successful review, actual review-model evidence, and matching task

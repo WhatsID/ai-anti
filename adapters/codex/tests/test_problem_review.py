@@ -119,6 +119,25 @@ class ProblemReviewTests(unittest.TestCase):
                     raw=(output / ('logs/' + stage + '.jsonl')).read_text()
                     self.assertIn('model_queue_status', raw)
 
+    def test_glm_bug_review_uses_desktop_setting_for_both_stages(self):
+        self.config()
+        path = self.home / '.config/ai-anti/config.json'
+        path.write_text(json.dumps({'codex_relay': {'review_channel': 'qoder',
+                                                   'qoder_review_model': 'glm-5.4',
+                                                   'qoder_review_effort': 'high'}}))
+        self.env.update(FAKE_VERSION='1.1.77')
+        output = self.run_review()
+        manifest = json.loads((output / 'manifest.json').read_text())
+        self.assertEqual((manifest['requested_model'], manifest['actual_model']), ('glm-5.4', 'GLM-5.4'))
+        self.assertEqual({stage: evidence['model'] for stage, evidence in manifest['stages'].items()},
+                         {'independent': 'GLM-5.4', 'review': 'GLM-5.4'})
+        calls = [json.loads(line) for line in self.audit.read_text().splitlines()]
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            args = call['argv']
+            self.assertEqual(args[args.index('--model') + 1], 'GLM-5.4')
+            self.assertEqual(args[args.index('--reasoning-effort') + 1], 'high')
+
     def test_qoder_queue_failure_stops_before_second_stage(self):
         self.env.update(FAKE_VERSION='1.1.74', FAKE_QODER_QUEUE='1')
         output=self.run_review('--channel','qoder','--model','kimi-k3.1-pro',success=False)

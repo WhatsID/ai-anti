@@ -97,9 +97,9 @@ Qwen 复用正式 `review.py diff --channel qwen`，临时仓库有 HEAD 和小�
 检查 completed、通道/执行器/协议/请求模型；Claude 分支精确匹配实际模型，Codex 分支保留 requested_only，并保留原完整读取和权限门禁。耗时可能最多30分钟，无快速探针或自动降级。
 Codex 使用隔离临时合成仓库、提示词文件、DEVNULL、文件日志和输出上限，要求最终turn完成、
 无error且返回文件里的随机值。实际模型只有结构化字段才显示，否则未知；请求ID或exit=0不是实际模型证明。
-评审可选「订阅（千问 Token Plan）」的 `qwen4-max`、`qwen3.8-max`、`deepseek-v4-pro`、`glm-5.3`，或在「官方 API」下选择千问按量、Kimi、DeepSeek 和相应模型。Kimi `kimi-k3.1-pro` 在 2026-11-27 官方评审验收中遇到协议阻塞，可改用 `kimi-k3`。Claude 和 Codex 将「自定义 API」作为顶层评审项，地址与模型 ID 手填。Codex 评审目录支持 CLI 默认与自定义 ID，目录外配置保留。Qoder 固定 Kimi-K3.1-Pro（`kmodel_latest`），CLI 明确准入 1.1.74 / 1.1.77，1.1.77 已完成正式 bug-review 实测。桌面 Qoder 路由仅离线验证。
+评审可选「订阅（千问 Token Plan）」的 `qwen4-max`、`qwen3.8-max`、`deepseek-v4-pro`、`glm-5.3`，或在「官方 API」下选择千问按量、Kimi、DeepSeek 和相应模型。Kimi `kimi-k3.1-pro` 在 2026-11-27 官方评审验收中遇到协议阻塞，可改用 `kimi-k3`。Claude 和 Codex 将「自定义 API」作为顶层评审项，地址与模型 ID 手填。Codex 评审目录支持 CLI 默认与自定义 ID，目录外配置保留。Codex 主模型的 Qoder 评审可选 Kimi-K3.1-Pro（默认，CLI 1.1.74 / 1.1.77）或 GLM-5.4（CLI 1.1.77）。保存后，正式评审与检测使用该选择。
 
-API 服务显示服务地址和“认证 / API 密钥”，CLI 服务使用现有 CLI 登录，仅 Qoder 显示“登录状态未检测”。AIAnti 设置窗口对两种主模型的 Qwen 评审统一使用 Codex CLI · Responses。Qwen 为首选或回退时，窗口显示「评审服务地址（Responses）」，Claude 主模型选 Codex 评审服务时隐藏该字段。任一主模型的通道含 Qwen 时，保存需要填写 Responses 地址，保存保留通道顺序。两侧生效的执行器均为 `codex` 时，执行器配置不会阻断检测。任一侧生效值为 `claude` 时，保存后才能检测。需要在 CLI 中使用 Anthropic 时，Claude 主模型手动设置 `claude_relay.qwen_executor = "claude"` 并移除旧键，Codex 主模型手动设置 `codex_relay.qwen_executor = "claude"`。新版 AIAnti 保存会将两项都写回 `codex` 并移除旧键。Responses 路径不支持评审已提交的 commit。 所有真实合成检测统一读取用户配置 `review.timeout` / `review.idle_timeout`（默认1800/900秒，上限3600/900秒，先到者终止）。Qwen/Qoder正式入口外围为总时间+60秒，界面3700秒覆盖最大3600+60并支持取消；极慢本地准备仍可能触发外围预算。Qoder保留2MiB输出上限，保留正式 runner 全部门禁和实际 Kimi-K3.1-Pro 证据校验。
+API 服务显示服务地址和“认证 / API 密钥”，CLI 服务使用现有 CLI 登录，仅 Qoder 显示“登录状态未检测”。AIAnti 设置窗口对两种主模型的 Qwen 评审统一使用 Codex CLI · Responses。Qwen 为首选或回退时，窗口显示「评审服务地址（Responses）」，Claude 主模型选 Codex 评审服务时隐藏该字段。任一主模型的通道含 Qwen 时，保存需要填写 Responses 地址，保存保留通道顺序。两侧生效的执行器均为 `codex` 时，执行器配置不会阻断检测。任一侧生效值为 `claude` 时，保存后才能检测。需要在 CLI 中使用 Anthropic 时，Claude 主模型手动设置 `claude_relay.qwen_executor = "claude"` 并移除旧键，Codex 主模型手动设置 `codex_relay.qwen_executor = "claude"`。新版 AIAnti 保存会将两项都写回 `codex` 并移除旧键。Responses 路径不支持评审已提交的 commit。 所有真实合成检测统一读取用户配置 `review.timeout` / `review.idle_timeout`（默认1800/900秒，上限3600/900秒，先到者终止）。Qwen/Qoder正式入口外围为总时间+60秒，界面3700秒覆盖最大3600+60并支持取消；极慢本地准备仍可能触发外围预算。Qoder保留2MiB输出上限，保留正式 runner 全部门禁和所选模型的实际身份校验。GLM-5.4 收到排队通知时停止检测并保留原始日志，因为队列键尚未验证。
 
 旧键 `plugins.qwen.claude_executor` 仍可读取，新旧键取值冲突时会报配置错误。迁移前先在仓库根目录用新源码运行 `bash apps/macos/build-app.sh <输出目录>`，并替换已安装的 AIAnti。旧版 App 保存时仍会写旧键为 `codex`，如果此时新键为 `claude` 就会冲突。
 
@@ -122,7 +122,7 @@ model_services（version=1、active_api、固定 token_plan/custom_api profiles�
 |---|---|
 | qwen3.8-max / gpt-6-astra | 已有方案/diff完整流程记录 |
 | qwen3.7-max / deepseek-v4-pro | 仅端点实测 |
-| Qoder Kimi-K3 | CLI 1.1.74 已有完整方案/diff证据；本次桌面路由只做离线验证 |
+| Qoder 评审 | Kimi 历史方案/diff 与 Bug 评审证据及 GLM-5.4 合成验收见兼容记录。桌面检测通过合成夹具验证两种路由和证据 |
 | 其他新 ID / GLM / Kimi 服务 | 未证实本项目完整流程 |
 
 历史证据不是当前账号可用性或服务端实际路由保证；本应用的合成检测不是业务评审全量验证。

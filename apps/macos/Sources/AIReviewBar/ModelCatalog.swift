@@ -7,6 +7,8 @@ struct ModelOption: Identifiable, Equatable {
 
 enum ModelCatalog {
     static let agyManaged = "由 AGY 设置管理（本应用不修改）"
+    // Compatibility with snapshots from before the backend supplied Qoder options.
+    static let defaultQoderReview = ModelOption(id: "kmodel_latest", label: "Kimi-K3.1-Pro")
     static let implementationGLM = "glm-5.3"
     static let claude = ["claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
     private static let claudeAliases = ["Fable", "Opus", "Sonnet", "Haiku"]

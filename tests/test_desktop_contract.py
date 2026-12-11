@@ -83,10 +83,12 @@ class DesktopContract(unittest.TestCase):
         self.assertIn('登录状态未检测', view)
         self.assertNotIn('使用现有 Codex CLI 登录', view)
         self.assertIn('} else if model.draft.channel == "qoder" {', view)
-        self.assertIn('使用现有 Qoder CLI 登录；登录状态未检测。当前固定 Kimi-K3.1-Pro；仅支持 Codex 主模型。', view)
+        self.assertIn('使用现有 Qoder CLI 登录；登录状态未检测。仅支持 Codex 主模型。GLM-5.4 需要 qodercli 1.1.77。', view)
         self.assertNotIn('.disabled(model.dirty)', view)
         self.assertIn('Codex 评审失败即停止', view)
         app = (ROOT/'apps/macos/Sources/AIReviewBar/App.swift').read_text()
+        self.assertIn('modelPicker("评审模型", selection: $model.draft.reviewModel, options: model.reviewerOptions)', view)
+        self.assertIn('case "qoder": detail = saved.qoderReviewLabel', app)
         # 0.3.8 起菜单栏下拉只保留当前配置、设置与退出；具体设置项只在设置窗口中修改。
         menu = app.split('MenuBarExtra {', 1)[1].split('} label:', 1)[0]
         for item in ('Menu("主模型")', 'Menu("评审服务")', 'Menu("协作模式：', 'Text(model.message)'):
@@ -807,8 +809,8 @@ for event in [
         self.assertNotIn('model.menuHost(', app)
         self.assertIn('"$source_dir/backend/agy_relay.py"', build)
         self.assertIn('"$source_dir/backend/relay_routes.py"', build)
-        self.assertIn('<key>CFBundleVersion</key><string>19</string>', build)
-        self.assertIn('<key>CFBundleShortVersionString</key><string>0.4.0</string>', build)
+        self.assertIn('<key>CFBundleVersion</key><string>20</string>', build)
+        self.assertIn('<key>CFBundleShortVersionString</key><string>0.4.5</string>', build)
 
     def test_subscription_settings_offer_models_and_keep_migration_save_separate(self):
         sources = ROOT / 'apps/macos/Sources/AIReviewBar'

@@ -12,13 +12,13 @@ import sys
 import tempfile
 import time
 import uuid
-from config_store import OFFICIAL_TIERS, StoreError, model, effective_executor
+from config_store import OFFICIAL_TIERS, StoreError, model, effective_executor, qoder_models
 import model_services as services
 import relay_routes
 
 OPTIONAL_SAVE_KEYS = ('dual_plan_enabled', 'agy_dual_plan_enabled', 'agy_review_model', 'agy_implementation_model',
                       'agy_review_route', 'agy_implementation_route', 'qwen_token_plan_review',
-                      'claude_qwen_token_plan_review')
+                      'claude_qwen_token_plan_review', qoder_models.MODEL_FIELD)
 API_REVIEW_CHANNELS = ('qwen', *OFFICIAL_TIERS)
 CLI_PROBE_NAMES = ('claude', 'codex', 'agy', 'qodercli')
 SEMVER_RE = re.compile(r'\b([0-9]+\.[0-9]+\.[0-9]+)\b')
@@ -437,6 +437,8 @@ def local(store, source=None):
         claude_official_impl = dict(v['claude_qwen_token_plan_implementation'], service='token_plan')
     official_solo = solo and (codex_subscription or claude_review or claude_official_impl is not None)
     if v['channel'] == 'qoder' and v['host'] != 'codex': raise CheckError('Qoder 暂不支持 Claude 主模型')
+    qoder_review = (qoder_models.select(v[qoder_models.MODEL_FIELD], CheckError)
+                    if v['channel'] == 'qoder' else None)
     if not official_solo:
         validate_review_destination(v)
         # The save preview may read credential files, including both subscription slots.
@@ -494,10 +496,13 @@ def local(store, source=None):
                 check_claude_codex_version(root, log)
             if name == 'codex' and (api_review and (claude_review or codex_subscription) or claude_token_impl):
                 check_responses_codex_version(root, log)
-            if name == 'qodercli' and qoder_implementation:
+            if name == 'qodercli' and (qoder_implementation or qoder_review == qoder_models.GLM):
                 version = log.read_text('utf-8').strip()
-                if version != '1.1.77':
+                if qoder_implementation and version != '1.1.77':
                     raise CheckError('Qoder 实施要求 qodercli 1.1.77')
+                if qoder_review == qoder_models.GLM and version not in qoder_review.versions:
+                    raise CheckError('Qoder ' + qoder_review.actual_model + ' 评审要求 qodercli '
+                                     + ' / '.join(qoder_review.versions))
     if api_review and not claude_review and not store.credential_status(*review_slot(v))[0]:
         raise CheckError('没有找到可解析的评审服务凭证')
     if store.read()['signature'] != snapshot['signature']:
@@ -514,6 +519,8 @@ def local(store, source=None):
     review_detail = ''
     if api_review and (selection := official_review(v)):
         review_detail = '；评审：' + official_service_label(selection['service']) + ' · ' + selection['model']
+    if qoder_review is not None:
+        review_detail = '；评审：Qoder · ' + qoder_review.actual_model
     return result('local', 'passed', '本地检查通过；实施：' + route + review_detail +
                   '；未验证登录、额度或实施模型可调用，评审检测不能替代实施证据', snapshot)
 
@@ -582,11 +589,18 @@ def qwen_evidence(status, manifest, values):
             raise ValueError()
     return status['actual_model']
 
-def qoder_evidence(status, manifest):
-    if status.get('completed') is not True or manifest.get('mode') != 'diff': raise ValueError()
+def qoder_evidence(status, manifest, selected):
+    if not isinstance(status, dict) or not isinstance(manifest, dict):
+        raise ValueError()
+    if status.get('completed') is not True or manifest.get('mode') != 'diff':
+        raise ValueError()
+    expected = dict(status='completed', channel='qoder', executor='qoder', wire_api='qoder-cli',
+                    requested_model=selected.probe_model, actual_model=selected.actual_model)
     for item in (status, manifest):
-        if any(item.get(k) != v for k,v in dict(status='completed',channel='qoder',executor='qoder',wire_api='qoder-cli',requested_model='kimi-k3.1-pro',actual_model='Kimi-K3.1-Pro').items()): raise ValueError()
-    return 'Kimi-K3.1-Pro'
+        if any(item.get(key) != value for key, value in expected.items()):
+            raise ValueError()
+    return selected.actual_model
+
 
 def real(store, source=None, timeout=None):
     snapshot = store.read()
@@ -647,16 +661,27 @@ def real(store, source=None, timeout=None):
             except (OSError, ValueError, KeyError):
                 raise CheckError('API 评审正式入口证据不完整或实际模型不匹配') from None
         elif v['channel'] == 'qoder':
+            selected = qoder_models.select(v[qoder_models.MODEL_FIELD], CheckError)
             argv = [sys.executable, str(root / 'adapters/codex/skills/claude-review/scripts/review.py'), 'diff',
                     '--repo', str(repo), '--files', 'sample.txt', '--scale', '单用户本机合成检测，无部署',
-                    '--out', str(out), '--channel', 'qoder', '--model', 'kimi-k3.1-pro', '--timeout', str(timeout),
+                    '--out', str(out), '--config', str(store.paths['ai']), '--channel', 'qoder',
+                    '--model', selected.probe_model, '--timeout', str(timeout),
                     '--idle-timeout', str(idle_timeout), '--max-output-bytes', str(2*1024*1024)]
             if run(argv, repo, temp / 'runner.log', timeout=timeout+60, limit=2*1024*1024, env=env) != 0:
+                try:
+                    failure = json.loads((out / 'status.json').read_text())
+                    if isinstance(failure, dict) and failure.get('failure_kind') == qoder_models.UNVERIFIED_QUEUE:
+                        with (out / 'logs' / 'review.jsonl').open('rb') as raw, tempfile.NamedTemporaryFile(
+                                prefix='ai-anti-qoder-queue-', suffix='.jsonl', delete=False) as retained:
+                            shutil.copyfileobj(raw, retained)
+                        raise CheckError('Qoder 排队通知缺少已验证的队列键；原始日志：' + retained.name)
+                except (OSError, ValueError):
+                    pass
                 raise CheckError('Qoder 正式入口检测失败；已按有限重试策略结束，未降级')
             try:
                 status = json.loads((out / 'status.json').read_text())
                 manifest = json.loads((out / 'manifest.json').read_text())
-                actual = qoder_evidence(status, manifest)
+                actual = qoder_evidence(status, manifest, selected)
             except (OSError, ValueError, KeyError):
                 raise CheckError('Qoder 正式入口证据不完整或实际模型不匹配') from None
         else:

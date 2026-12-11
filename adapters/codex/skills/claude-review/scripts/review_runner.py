@@ -89,7 +89,7 @@ def builtin_plugins_only(plugins):
     return len(names) == len(set(names))
 
 
-def execute(args, cwd, logfile, timeout, idle, cap, env=None, stderr_log=None):
+def execute(args, cwd, logfile, timeout, idle, cap, env=None, stderr_log=None, *, on_line=None):
     """Full stdout/stderr on disk; bounded monitoring, no pipe buffering."""
     started = time.monotonic()
     progress_at = last_output = started
@@ -100,6 +100,7 @@ def execute(args, cwd, logfile, timeout, idle, cap, env=None, stderr_log=None):
 
     with ExitStack() as outputs:
         log = outputs.enter_context(logfile.open('wb'))
+        reader = outputs.enter_context(logfile.open('rb')) if on_line is not None else None
         stderr = subprocess.STDOUT
         if stderr_log is not None:
             stderr = outputs.enter_context(stderr_log.open('wb'))
@@ -114,11 +115,23 @@ def execute(args, cwd, logfile, timeout, idle, cap, env=None, stderr_log=None):
             while True:
                 now = time.monotonic()
                 new_size = output_size()
-                if new_size != size:
+                has_output = new_size != size
+                if has_output:
                     size, last_output = new_size, now
                 if size > cap:
                     reason = 'log limit'
                     break
+                if reader is not None and has_output:
+                    stdout_size = new_size if stderr_log is None else logfile.stat().st_size
+                    remaining = stdout_size - reader.tell()
+                    while remaining > 0:
+                        start = reader.tell()
+                        line = reader.readline(remaining)
+                        if not line.endswith(b'\n'):
+                            reader.seek(start)
+                            break
+                        on_line(line)
+                        remaining -= len(line)
                 if process.poll() is not None:
                     break
                 if now - started >= timeout:

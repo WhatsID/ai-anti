@@ -19,7 +19,7 @@ Codex CLI 0.160.0 / 0.163.0 / 0.169.1 / 0.170.0 / 0.175.0。Claude 或 AGY 主�
 | Qwen Responses 经 Codex | Codex 0.160.0 | 正式 plan 与历史 scoped diff；`actual_model=null`、`model_evidence=requested_only` |
 | Qwen Responses 经 Codex | Codex 0.163.0 | 2026-10-20 合成 plan 两阶段；未验证新版业务 diff 或用户级入口全流程，模型证据仍为 requested_only |
 | Codex 主导 → Token Plan 独立实施 | Codex 0.169.1 | `glm-5.3`、`qwen4-max` 各完成隔离工作树写入，主模型各独立复跑 5 项断言；`model_evidence=requested_only` |
-| Codex → Qoder | Qoder CLI 1.1.74 / 1.1.77，实际 Kimi-K3.1-Pro | 1.1.77 正式 bug-review 双阶段；新版 plan/diff 仅离线覆盖，旧版历史证据归属见下文 |
+| Codex → Qoder | Kimi-K3.1-Pro（CLI 1.1.74 / 1.1.77）、GLM-5.4（CLI 1.1.77） | Kimi 完成 Bug 评审双阶段。GLM 完成 high 合成 diff，max 双阶段原始日志通过回放。GLM 队列尚未实测 |
 | Claude 主导 → AGY 双方案规划 | AGY CLI 1.5.13 / 1.5.14 | 1.5.13：本机 `--mode plan --sandbox --output-format stream-json` 探针、生产 `agy_plan.py` 的真实 `draft`/`synthesize` 探针均已完成，并有离线全路径单测。1.5.14：经隔离规划工作树的真实 `draft`/`synthesize` 各一次（见下文「2026-11-21 隔离工作树规划」）。`model_evidence=requested_only` |
 | AGY 主导 → Codex → AGY | AGY CLI 1.5.13（1.5.14 未验证），Codex CLI 0.169.1 | 插件静态校验、隔离 `HOME` 发现、合成只读 `codex_review.py plan` 与 `codex_implement.py --relay agy` 真实探针均通过；AGY 新交互会话端到端遵循闭环待用户授权安装后验证。`model_evidence=requested_only` |
 | Codex 用户级入口 / 共享方法 | Codex 0.160.0 | 有限跨项目发现、隔离接力与方法样本；不是任意任务遵循保证 |
@@ -345,6 +345,16 @@ Internal `problem_*` modules, `mode=problem`, schema and stage markers are uncha
 so existing bundle and round-lineage protocols remain in place. Re-run the installer
 to migrate owned old links; user replacements remain outside installer ownership.
 
+
+## 2026-12-11 Qoder GLM-5.4 评审
+
+Qoder 评审按显式 `--model`、`codex_relay.qoder_review_model`、原 Kimi 默认值依次选择。
+`glm-5.4`（兼容 `glm5.4`）映射到 CLI 参数 `GLM-5.4`，仅准入 1.1.77。
+每阶段初始化与非合成助手必须报告精确的 `GLM-5.4`。原 Kimi 请求和版本兼容范围沿用。
+
+- 候选正式入口从保存的配置选择 GLM-5.4，qodercli 1.1.77 请求 high，合成 diff 完成 5/5 必读块，未出现排队通知。
+- 同版 CLI 先前用显式 GLM-5.4 请求 max，合成方案的独立清单和评审阶段分别完成 6/6、8/8 必读块。候选协议解析器回放这两份原始日志通过。
+- GLM 队列标识仍未验证。离线测试覆盖收到排队通知后终止运行并保留原日志。已有的 Kimi 队列证据见下文。
 
 ## 2026-10-26 Qoder 1.1.77 / Kimi-K3.1-Pro 兼容验收
 

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import re
 import tempfile
 import tomllib
@@ -14,6 +15,17 @@ import model_services as services
 import dual_plan
 import implementation_models
 import relay_routes
+try:
+    import qoder_review_models as qoder_models
+except ModuleNotFoundError as exc:
+    if exc.name != 'qoder_review_models':
+        raise
+    scripts = Path(__file__).resolve().parents[3] / 'adapters/codex/skills/claude-review/scripts'
+    sys.path.insert(0, str(scripts))
+    try:
+        import qoder_review_models as qoder_models
+    finally:
+        sys.path.pop(0)
 import token_plan_accounts as accounts
 
 def token_plan_model(value):
@@ -433,6 +445,12 @@ class Store:
                       claude_implementation_provider=claude_provider, claude_implementation_model=claude_model,
                       claude_qwen_executor=claude_qwen_executor(ai), codex_models=list(CODEX_MODELS),
                       credential_paths=qwen.get('credential_paths', ['~/.config/ai-anti/secrets.json']), fallback_channels=channels[1:], claude_channel=(channels[0] if channels else 'codex'), codex_channel=relay.get('review_channel', 'claude'))
+        try:
+            values[qoder_models.MODEL_FIELD] = qoder_models.select(relay.get(qoder_models.MODEL_FIELD)).selection
+        except ValueError:
+            values[qoder_models.MODEL_FIELD] = ''  # Keep invalid selections visible and repairable.
+        values['qoder_review_models'] = [dict(id=selected.selection, label=selected.actual_model)
+                                        for selected in qoder_models.CHOICES]
         plan, plan_error = None, ''
         try:
             plan = dual_plan.parse(ai, StoreError)
@@ -712,6 +730,17 @@ class Store:
                     review['channels'] = [route] + [c for c in channels if c != route]
                 else:
                     relay['review_channel'] = route
+        field = qoder_models.MODEL_FIELD
+        if field in values:
+            selected = qoder_models.select(values[field], StoreError).selection
+            try:
+                unchanged = qoder_models.select(relay.get(field)).selection == selected
+            except ValueError:
+                unchanged = False
+            if not unchanged:
+                relay[field] = selected
+        if host == 'codex' and relay.get('review_channel') == 'qoder':
+            qoder_models.select(relay.get(field), StoreError)
         updated_channels = review.get('channels', channels)
         if (updated_channels and updated_channels[0] == services.OFFICIAL_CHANNEL and claude_review is None
                 and (original_channels['claude'] != services.OFFICIAL_CHANNEL or stored_review is not None)):

@@ -14,8 +14,13 @@ python3 /resolved/ai-anti/adapters/codex/skills/claude-review/scripts/bug_review
 默认通道是既有 `codex_relay.review_channel`（缺省 Claude），**不是** Claude 工作流的
 `review.channels`。Codex 可覆盖 `--channel claude|qwen|qoder|qwen_token_plan|official_api`。
 Claude 的命令使用 `--host claude`，显式传两种官方档会失败，从 Codex 配置读到这两档则沿用旧 Qwen 配置。
-Claude 支持既有模型别名，Qoder
-规范 alias 为 kimi-k3.1-pro；kimi-k3/kmodel_latest 保留输入兼容，均请求 kmodel_latest，且只接受实际模型 Kimi-K3.1-Pro。CLI 明确准入 1.1.74/1.1.77；1.1.77 + Kimi-K3.1-Pro 已完成真实双阶段验收（详见 [兼容记录](COMPATIBILITY.md)）。Qwen 模型来自现有配置且拒绝 --model。Qwen 的
+Claude 支持既有模型别名。Qoder 按显式 `--model`、`codex_relay.qoder_review_model`、原 Kimi 默认值依次选择。
+`glm-5.4`（兼容 `glm5.4`）使用 qodercli 1.1.77，CLI 参数和实际模型均为 `GLM-5.4`。
+`kimi-k3.1-pro`、`kimi-k3`、`kmodel_latest` 仍请求 CLI 模型 `kmodel_latest`，只接受实际模型 `Kimi-K3.1-Pro`，
+支持 qodercli 1.1.74 / 1.1.77。两个阶段都验证初始化及非合成助手的模型身份。GLM 遇到排队通知立即停止并保留原始日志，
+其队列键尚未验证。[兼容记录](COMPATIBILITY.md)
+
+Qwen 模型来自现有配置且拒绝 `--model`。Qwen 的
 `--qwen-executor claude|codex`、`--responses-base-url` 与既有评审相同。
 `--config-base` 默认为调用 cwd，只用于相对凭证路径；它不授权读取该目录其他材料。
 无 Git 目录直接调用即可，不初始化仓库、不读取 HEAD。

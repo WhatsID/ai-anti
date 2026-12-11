@@ -84,7 +84,7 @@ extension AppModel {
         let detail: String
         switch saved.channel {
         case "codex": detail = saved.reviewerModel.isEmpty ? "CLI 默认" : saved.reviewerModel
-        case "qoder": detail = "Kimi-K3.1-Pro"
+        case "qoder": detail = saved.qoderReviewLabel
         case Draft.qwenTokenPlanChannel: detail = saved.missingQwenTokenPlanReview ? "未配置" : saved.reviewModel
         default: detail = saved.reviewModel
         }

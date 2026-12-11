@@ -6,16 +6,31 @@ from pathlib import Path
 from review_materials import MaterialAudit, TOOL, read_material
 from review_runner import RunError, blocks
 from review_retry import upstream_error
+from qoder_review_models import UNVERIFIED_QUEUE, cli_selection
 
 
-SUPPORTED_VERSIONS = ('1.1.74', '1.1.77')
-ACTUAL_MODEL = 'Kimi-K3.1-Pro'
+def unverified_queue(event):
+    if (isinstance(event, dict) and event.get('type') == 'system'
+            and event.get('subtype') == 'model_queue_status'):
+        raise RunError('Qoder queue notification has no verified queue key for the selected model; raw log retained',
+                       UNVERIFIED_QUEUE)
+
+
+def reject_unverified_queue(line):
+    try:
+        event = json.loads(line)
+    except (UnicodeError, json.JSONDecodeError):
+        return  # The terminal validator still rejects malformed stream output.
+    unverified_queue(event)
 
 
 def validate(logfile, code, requested, cwd, families=None, expected_model=None,
              required=None, registry=None):
     if registry is None:
         raise RunError('Qoder requires material registry')
+    selected = cli_selection(requested, RunError)
+    if expected_model != selected.actual_model:
+        raise RunError('unexpected requested Qoder model')
     audit = MaterialAudit(registry, Path(cwd).resolve(), required, RunError)
     try:
         events = [json.loads(line) for line in logfile.read_text('utf-8').splitlines()]
@@ -25,6 +40,8 @@ def validate(logfile, code, requested, cwd, families=None, expected_model=None,
     assistants = 0
     synthetic = None
     for index, event in enumerate(events):
+        if selected.queue_key is None:
+            unverified_queue(event)
         if not isinstance(event, dict):
             raise RunError('non-object stream event')
         kind, subtype = event.get('type'), event.get('subtype', '')
@@ -36,8 +53,6 @@ def validate(logfile, code, requested, cwd, families=None, expected_model=None,
                 and isinstance(event.get('errors'), list) and event['errors']
                 and all(isinstance(x, str) for x in event['errors'])
                 and index == len(events) - 1):
-            if requested != 'kmodel_latest' or expected_model != ACTUAL_MODEL:
-                raise RunError('unexpected requested Qoder model')
             if synthetic is not None and synthetic not in event['errors']:
                 raise RunError('synthetic error does not match terminal')
             raise upstream_error(event, code, source='qoder')
@@ -55,8 +70,8 @@ def validate(logfile, code, requested, cwd, families=None, expected_model=None,
                     or event.get('mcp_servers') != [{'name': 'materials', 'status': 'connected'}]
                     or event.get('skills') != [] or event.get('plugins') != []
                     or event.get('permissionMode') != 'dontAsk'
-                    or event.get('qodercli_version') not in SUPPORTED_VERSIONS
-                    or event.get('model') != ACTUAL_MODEL):
+                    or event.get('qodercli_version') not in selected.versions
+                    or event.get('model') != selected.actual_model):
                 raise RunError('unsafe or missing Qoder init capability set')
             for key in ('slash_commands', 'agents'):
                 if not isinstance(event.get(key), list) or any(not isinstance(x, str) for x in event[key]):
@@ -73,7 +88,7 @@ def validate(logfile, code, requested, cwd, families=None, expected_model=None,
                       'uuid', 'session_id'}
             if (init['qodercli_version'] != '1.1.77' or set(event) != fields
                     or event.get('status') not in ('queued', 'ready')
-                    or event.get('model_key') != 'kmodel_latest'
+                    or event.get('model_key') != selected.queue_key
                     or event.get('queue_type') != 'p0'
                     or event.get('service_available') is not True):
                 raise RunError('unsupported or malformed Qoder queue notification')
@@ -114,7 +129,7 @@ def validate(logfile, code, requested, cwd, families=None, expected_model=None,
                     raise RunError('unsupported synthetic failure envelope')
                 synthetic = event_blocks[0]['text']
                 continue
-            if event['message'].get('model') != ACTUAL_MODEL:
+            if event['message'].get('model') != selected.actual_model:
                 raise RunError('unexpected assistant model')
         if any('is_error' in b and b['is_error'] is not False for b in event_blocks):
             raise RunError('incomplete material review: tool error')
@@ -142,9 +157,7 @@ def validate(logfile, code, requested, cwd, families=None, expected_model=None,
         raise RunError('nonzero CLI exit: ' + str(code))
     if init is None or final is None or not assistants:
         raise RunError('expected init, assistant and terminal result')
-    if requested != 'kmodel_latest' or expected_model != ACTUAL_MODEL:
-        raise RunError('unexpected requested Qoder model')
-    return {'model': ACTUAL_MODEL, 'result': final['result'], 'complete_reads': set(audit.complete),
+    return {'model': selected.actual_model, 'result': final['result'], 'complete_reads': set(audit.complete),
             'read_recoveries': [], 'read_recovery_count': 0, 'transport_warnings': [],
             'credits': final.get('total_credits'),
             'visible_context': {key: init[key] for key in ('slash_commands', 'agents')}}

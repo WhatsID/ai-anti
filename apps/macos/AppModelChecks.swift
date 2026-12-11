@@ -38,6 +38,7 @@ import Combine
             "values": ["host": "codex", "channel": "qwen", "mode": "rules", "primary_model": "fixture", "qwen_executor": "codex", "claude_qwen_executor": "codex", "credential_present": true, "base_url": "https://fixture.invalid/anthropic", "responses_base_url": "https://fixture.invalid/v1"]]
         checkDualPlanAndReviewAddress(snapshot)
         checkOfficialRoutes(snapshot)
+        checkQoderReview(snapshot)
         checkClaudeOfficialRoutes(snapshot)
         checkQwenTokenPlanRoutes(snapshot)
         try! checkClaudeLegacyAndMissingOfficialReview()
@@ -1334,6 +1335,54 @@ import Combine
         model.refresh(); front.complete(.success(["values": values]))
         assert(model.requiredCLIs.first { $0.id == .codex }?.roles == ["回退评审"])
         print("PASS: checkQwenTokenPlanRoutes")
+    }
+
+    @MainActor static func checkQoderReview(_ template: [String: Any]) {
+        let front = FakeClient()
+        let model = AppModel(foreground: front, background: FakeClient(), automatic: false)
+        var snapshot = template
+        var values = snapshot["values"] as! [String: Any]
+        values["channel"] = "qoder"
+        values["qoder_review_models"] = [
+            ["id": "kmodel_latest", "label": "Kimi-K3.1-Pro"],
+            ["id": "glm-5.4", "label": "GLM-5.4"]
+        ]
+        values["qwen_model"] = "fixture-qwen"
+        snapshot["values"] = values
+        model.refresh(); front.complete(.success(snapshot))
+        assert(model.reviewerOptions.map(\.id) == ["kmodel_latest", "glm-5.4"])
+        assert(model.saved.qoderReviewLabel == "Kimi-K3.1-Pro")
+        model.check(); front.complete(.success(["signature": "a", "message": "Qoder checked"]))
+        model.draft.reviewModel = "glm-5.4"
+        assert(model.dirty && model.status.contains("设置已变化"))
+        assert(model.draft.qwenModel == "fixture-qwen")
+        model.switchReviewFamily("custom_api")
+        assert(model.draft.reviewModel == "fixture-qwen")
+        model.switchReviewFamily("qoder")
+        assert(model.draft.reviewModel == "glm-5.4")
+        assert(model.title.contains("Kimi-K3.1-Pro") && model.draft.qoderReviewLabel == "GLM-5.4")
+        model.save()
+        let posted = front.requests.last?["values"] as! [String: Any]
+        assert(posted["qoder_review_model"] as? String == "glm-5.4")
+        values["qoder_review_model"] = "glm-5.4"
+        snapshot["signature"] = "b"
+        snapshot["values"] = values
+        front.complete(.success(snapshot))
+        assert(!model.dirty && model.title.contains("GLM-5.4"))
+        model.refresh(); front.complete(.success(snapshot))
+        assert(model.draft.reviewModel == "glm-5.4")
+        model.draft.reviewModel = "kmodel_latest"
+        model.save()
+        assert((front.requests.last?["values"] as? [String: Any])?["qoder_review_model"] as? String == "kmodel_latest")
+        values.removeValue(forKey: "qoder_review_model")
+        snapshot["values"] = values
+        front.complete(.success(snapshot))
+        assert(!model.dirty && model.title.contains("Kimi-K3.1-Pro"))
+        model.draft.mode = "force"
+        model.save()
+        assert((front.requests.last?["values"] as? [String: Any])?["qoder_review_model"] == nil)
+        front.complete(.success(snapshot))
+        print("PASS: checkQoderReview")
     }
 
     @MainActor static func checkOfficialRoutes(_ snapshot: [String: Any]) {

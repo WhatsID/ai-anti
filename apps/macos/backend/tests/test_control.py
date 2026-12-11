@@ -34,6 +34,47 @@ class StoreTests(unittest.TestCase):
         v.update(changes)
         return self.store.save(v, snap['fingerprints'])
 
+    def test_qoder_review_selection_round_trip_and_legacy_save(self):
+        self.write('ai', {'desktop': {'primary_host': 'codex'},
+                          'codex_relay': {'review_channel': 'qoder', 'qoder_review_effort': 'max'}})
+        self.assertEqual(self.snapshot()['values']['qoder_review_model'], 'kmodel_latest')
+        legacy = self.snapshot()
+        values = dict(legacy['values'])
+        values.pop('qoder_review_model')
+        self.store.save(values, legacy['fingerprints'])
+        self.assertNotIn('qoder_review_model', json.loads(self.store.raw('ai'))['codex_relay'])
+
+        before = self.snapshot()
+        self.save(qoder_review_model='glm5.4')
+        reopened = Store(self.root).read()
+        self.assertEqual(reopened['values']['qoder_review_model'], 'glm-5.4')
+        self.assertNotEqual(reopened['signature'], before['signature'])
+        legacy = self.snapshot()
+        values = dict(legacy['values'])
+        values.pop('qoder_review_model')
+        self.store.save(dict(values, mode='force'), legacy['fingerprints'])
+        self.assertEqual(self.snapshot()['values']['qoder_review_model'], 'glm-5.4')
+        self.save(host='claude', channel='codex')
+        self.save(host='codex', channel='qoder')
+        self.assertEqual(self.snapshot()['values']['qoder_review_model'], 'glm-5.4')
+        self.save(qoder_review_model='kimi-k3')
+        stored = json.loads(self.store.raw('ai'))['codex_relay']
+        self.assertEqual(stored['qoder_review_model'], 'kmodel_latest')
+        self.assertEqual(stored['qoder_review_effort'], 'max')
+
+    def test_invalid_inactive_qoder_selection_remains_repairable(self):
+        self.write('ai', {'codex_relay': {'qoder_review_model': []}})
+        snap = self.snapshot()
+        self.assertEqual(snap['values']['qoder_review_model'], '')
+        values = dict(snap['values'])
+        values.pop('qoder_review_model')
+        self.store.save(dict(values, mode='force'), snap['fingerprints'])
+        self.assertEqual(json.loads(self.store.raw('ai'))['codex_relay']['qoder_review_model'], [])
+        with self.assertRaisesRegex(StoreError, 'codex_relay.qoder_review_model'):
+            self.save(host='codex', channel='qoder', qoder_review_model='invalid')
+        self.save(host='codex', channel='qoder', qoder_review_model='glm-5.4')
+        self.assertEqual(self.snapshot()['values']['qoder_review_model'], 'glm-5.4')
+
     def test_agy_routes_switch_services_and_restore_efforts_after_reload(self):
         review = dict(provider='codex', model='old-review', effort='high', high_risk_effort='max')
         impl = dict(provider='codex', model='old-impl', effort='xhigh')

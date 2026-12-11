@@ -155,7 +155,7 @@ def main():
         if channel['channel'] == 'qoder':
             from review_qoder import run_stage as runner, capability as qoder_capability
             effort = channel['requested_reasoning_effort']
-            preflight = partial(qoder_capability, reasoning_effort=effort)
+            preflight = partial(qoder_capability, reasoning_effort=effort, model=channel['cli_model'])
             executor = 'qodercli'
         elif channel.get('executor') == 'codex':
             from review_codex import run_stage as codex_run, capability as preflight

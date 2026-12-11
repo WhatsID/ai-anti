@@ -61,7 +61,7 @@ Qwen 使用现有正式 `review.py diff --channel qwen` 全部门禁；Codex 需
 
 三种主模型的评审共用同一目录。「订阅（千问 Token Plan）」走独立 `qwen_token_plan` 通道，提供 `qwen4-max`、`qwen3.8-max`、`deepseek-v4-pro`、`glm-5.3`。「API 直连」提供千问按量（`qwen4-max`）、Kimi（`kimi-k3.1-pro`、`kimi-k3`）和 DeepSeek（`deepseek-v4-pro`）。这些路由经 Codex CLI 使用固定 Responses 地址。`kimi-k3.1-pro` 官方评审在 2026-11-27 验收中遇到协议阻塞，可改用 `kimi-k3`。
 
-Claude 和 Codex 评审的顶层「自定义 API」走共享的旧 `qwen` 通道，可手填地址和模型。Codex 主模型的 Qoder 仍固定 Kimi-K3.1-Pro（`kmodel_latest`）。已有其他路由及目录外配置保留显示。各宿主实测范围见 [模型路由验证](../../docs/MODEL_ROUTE_VALIDATION.zh-CN.md)。
+Claude 和 Codex 评审的顶层「自定义 API」走共享的旧 `qwen` 通道，可手填地址和模型。Codex 主模型的 Qoder 评审可选 Kimi-K3.1-Pro（默认）或 GLM-5.4（qodercli 1.1.77）。设置保存到 `codex_relay.qoder_review_model`，用于正式评审和检测。已有其他路由及目录外配置保留显示。各宿主实测范围见 [模型路由验证](../../docs/MODEL_ROUTE_VALIDATION.zh-CN.md)。
 
 API 服务显示服务地址和“认证 / API 密钥”，CLI 服务使用现有 CLI 登录，仅 Qoder 显示“登录状态未检测”。AIAnti 设置窗口对两种主模型的 Qwen 评审统一使用 Codex CLI · Responses。Qwen 为首选或回退时，窗口显示「评审服务地址（Responses）」，Claude 主模型选 Codex 评审服务时隐藏该字段。任一主模型的通道含 Qwen 时，保存需要填写 Responses 地址，保存保留通道顺序。两侧生效的执行器均为 `codex` 时，执行器配置不会阻断检测。任一侧生效值为 `claude` 时，保存后才能检测。需要在 CLI 中使用 Anthropic 时，Claude 主模型手动设置 `claude_relay.qwen_executor = "claude"` 并移除旧键，Codex 主模型手动设置 `codex_relay.qwen_executor = "claude"`。新版 AIAnti 保存会将两项都写回 `codex` 并移除旧键。Responses 路径不支持评审已提交的 commit。 所有真实合成检测统一读取用户配置 `review.timeout` / `review.idle_timeout`（默认1800/900秒，上限3600/900秒，先到者终止）。Qwen/Qoder正式入口外围为总时间+60秒，界面3700秒覆盖最大3600+60并支持取消；极慢本地准备仍可能触发外围预算。Qoder保留2MiB输出上限，保留正式 runner 全部门禁和实际 Kimi-K3.1-Pro 证据校验。
 
