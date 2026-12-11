@@ -37,10 +37,6 @@ COMBINED = re.compile(
     r'Combined user instructions use ([0-9]+) bytes, above the 32768-byte `project_doc_max_bytes` setting\. '
     r'The total includes global and thread instructions\. The limit applies only to project files\.'
 )
-IGNORED_CONFIG = re.compile(
-    r'Codex is ignoring [1-9][0-9]* unrecognized configuration settings?\. '
-    r'Check for typos or deprecated settings\.(?:\n  [^\r\n]+)+'
-)
 RECONNECT_REASONS = (
     'tls handshake eof',
     'IO error: peer closed connection without sending TLS close_notify: '
@@ -124,8 +120,6 @@ def known_item_warning(event):
         return None
     if LOADED.fullmatch(item['message']) or COMBINED.fullmatch(item['message']):
         return {'kind': 'project_doc_budget', 'id': item['id'], 'message': item['message']}
-    if IGNORED_CONFIG.fullmatch(item['message']):
-        return {'kind': 'ignored_config_setting', 'id': item['id'], 'message': item['message']}
     return None
 
 

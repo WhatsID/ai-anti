@@ -208,6 +208,28 @@ class CliReplay(unittest.TestCase):
         with self.assertRaisesRegex(RunError, 'unknown direct item'):
             self.direct(sample)
 
+    def test_ignored_startup_config_is_fatal(self):
+        review = events('codex-review-b')
+        implementation = events('codex-implement')
+        for count, setting, details in (
+            (1, 'setting', '\n  session-flags: `user_instructions` is ignored.'),
+            (2, 'settings', '\n  session-flags: `user_instructions` is ignored.'
+                            '\n  session-flags: `unknown_setting` is ignored.'),
+        ):
+            notice = {'type': 'item.completed', 'item': {
+                'id': 'config-error',
+                'type': 'error',
+                'message': f'Codex is ignoring {count} unrecognized configuration {setting}. '
+                           f'Check for typos or deprecated settings.{details}',
+            }}
+            with self.subTest(count=count, entry='direct_review'):
+                with self.assertRaisesRegex(RunError, 'invalid direct item'):
+                    self.direct([review[0], notice, *review[1:]])
+            with self.subTest(count=count, entry='implementation'):
+                with self.assertRaisesRegex(RunError, 'implementation error item'):
+                    log = self.write_events([implementation[0], notice, *implementation[1:]])
+                    validate_implementation(log, 0)
+
     def test_original_implementation_reconnect_and_file_changes(self):
         data = events('codex-implement')
         stderr = FIXTURES / 'codex-implement.stderr.txt'
