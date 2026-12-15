@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 
+from test_agy_review import install_agy
 from test_problem_material import bundle, save, result, SCRIPTS
 ENTRY = SCRIPTS / 'bug_review.py'
 FIXTURES = Path(__file__).resolve().parent
@@ -69,6 +70,24 @@ class ProblemReviewTests(unittest.TestCase):
         status = json.loads((output / 'status.json').read_text())
         self.assertEqual((status['channel'], status['requested_model']), ('qwen', 'qwen3.8-max'))
         self.assertNotIn('route_channel', status)
+    def test_agy_bug_review_uses_codex_route_and_structured_gate(self):
+        self.config()
+        (self.home / '.config/ai-anti/config.json').write_text(
+            '{"codex_relay":{"review_channel":"agy","agy_review_effort":"medium"}}')
+        install_agy(self.bin)
+        output = self.run_review()
+        status = json.loads((output / 'status.json').read_text())
+        self.assertEqual((status['channel'], status['actual_model']), ('agy', None))
+        self.assertEqual(json.loads((output / 'findings.json').read_text())['assessment'], 'insufficient_evidence')
+        first, final = map(json.loads, (self.home / 'audit.jsonl').read_text().splitlines())
+        self.assertNotIn('ANALYSIS-SECRET', ''.join(first['files'].values()))
+        self.assertIn('ANALYSIS-SECRET', ''.join(final['files'].values()))
+        result = subprocess.run([sys.executable, str(ENTRY), '--bundle', str(self.bundle),
+                                 '--out', str(self.root / 'claude-agy'), '--host', 'claude'],
+                                cwd=self.root, env=self.env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('explicitly select a supported channel', result.stderr)
+
     def test_two_stages_are_fresh_and_blind(self):
         output=self.run_review('--channel','claude')
         calls=[json.loads(line) for line in self.audit.read_text().splitlines()]

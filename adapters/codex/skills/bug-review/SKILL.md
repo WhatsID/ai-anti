@@ -17,9 +17,12 @@ limitations and domain checks. Never reconstruct user words from inference.
 Run the resolved checkout's
 `adapters/codex/skills/claude-review/scripts/bug_review.py --bundle ABS --out NEW_ABS`.
 This entry uses `codex_relay.review_channel` for both hosts, **not** `review.channels`;
-`--channel claude|qwen|qoder|qwen_token_plan|official_api` overrides it. The two official tiers
+`--channel claude|qwen|qoder|agy|qwen_token_plan|official_api` overrides it. The two official tiers
 require the Codex host when passed explicitly. On the Claude host, either saved official
 tier falls back to the legacy Qwen route, preserving its diagnostic selection.
+AGY is Codex-host only. A Claude host that explicitly selects or inherits AGY
+must explicitly choose a supported channel. Codex uses the same AGY settings and
+frozen-read verification as plan and diff review.
 `--config-base ABS` defaults to cwd and only anchors relative credential paths.
 No Git or repository is required. `--prepare-only` reads no credentials or models.
 

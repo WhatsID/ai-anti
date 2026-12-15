@@ -145,6 +145,11 @@ For the Qoder reviewer, resolve explicit `--model`, then
 `glm-5.4` and requires qodercli 1.1.77 plus exact GLM-5.4 stream identity.
 An observed GLM-5.4 queue notification stops the run and retains the raw log
 because its queue key remains unverified.
+For AGY, use the saved `codex_relay.review_channel=agy` or pass
+`--relay codex --channel agy`. It uses the local AGY login and separate optional settings
+`agy_review_model` and `agy_review_effort`. Follow the AGY material and connector
+checks in claude-review. A completed run with `requested_only` verifies the protocol
+and frozen reads while leaving actual model identity unknown; disclose that limit.
 Claude defaults to Opus; Fable requires explicit `--model fable`. This is the real
 two-stage review, and neither path automatically falls back. Require `status.json: completed`, `manifest.json: mode=plan`, complete
 inventory, successful review, actual review-model evidence, and matching task

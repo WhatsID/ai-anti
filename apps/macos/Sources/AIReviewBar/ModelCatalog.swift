@@ -6,6 +6,10 @@ struct ModelOption: Identifiable, Equatable {
 }
 
 enum ModelCatalog {
+    static let agyReviewEfforts = ["", "low", "medium", "high", "xhigh", "max"]
+    static func validAGYReviewModel(_ value: String) -> Bool {
+        value.isEmpty || value.range(of: #"\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\z"#, options: .regularExpression) != nil
+    }
     static let agyManaged = "由 AGY 设置管理（本应用不修改）"
     // Compatibility with snapshots from before the backend supplied Qoder options.
     static let defaultQoderReview = ModelOption(id: "kmodel_latest", label: "Kimi-K3.1-Pro")

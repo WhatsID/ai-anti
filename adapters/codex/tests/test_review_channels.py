@@ -12,6 +12,22 @@ from ai_anti_config import ConfigError
 from review_channels import resolve, child_environment, evidence
 
 class CredentialKeys(unittest.TestCase):
+    def test_agy_route_is_codex_only_and_uses_optional_config(self):
+        config = {'codex_relay': dict(review_channel='agy', agy_review_model='fixture/name',
+                                     agy_review_effort='xhigh')}
+        selected = resolve(config, None, 'override', Path('/offline'), {})
+        self.assertEqual(evidence(selected)['requested_model'], 'override')
+        self.assertEqual(evidence(selected)['requested_reasoning_effort'], 'xhigh')
+        self.assertEqual(evidence(selected)['model_evidence'], 'requested_only')
+        for relay in ('claude', 'agy'):
+            with self.assertRaisesRegex(ConfigError, 'Codex host'):
+                resolve(config, 'agy', None, Path('/offline'), {}, relay=relay)
+        for value in ('--flag', '中文', 'two words', 'end\n', 'x'*129):
+            with self.assertRaisesRegex(ConfigError, 'ASCII model ID'):
+                resolve(config, 'agy', value, Path('/offline'), {})
+        with self.assertRaisesRegex(ConfigError, 'Qwen executor'):
+            resolve(config, 'agy', None, Path('/offline'), {}, executor='codex')
+
     def test_token_plan_review_routes_preserve_service_and_report_selection(self):
         qwen = dict(model='fixture',
                     responses_base_url='https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1')

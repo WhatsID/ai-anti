@@ -184,6 +184,12 @@ Token Plan 评审和实施共享主账号、备用账号及“主账号额度用
 
 ## Codex 官方服务
 
+Codex 使用 AGY 评审时，保存 `codex_relay.review_channel=agy`，模型和强度独立保存在
+`codex_relay.agy_review_model` 与 `codex_relay.agy_review_effort`。留空恢复 CLI 默认，切换
+通道保留偏好。检测经正式入口使用合成材料，并验证阶段、路由、请求参数与模型证据。
+CLI 没有报告模型时，实际身份未知。该通道沿用 AGY CLI 登录，要求没有配置 MCP 服务器
+或安装插件。它与 AGY 主模型设置互相独立。回滚前先切回原评审通道。
+
 官方评审选择使用 `codex_relay.review_channel=official_api` 和 `official_review={service,model}`。
 订阅与三个官方厂商的 Responses 选项使用固定端点。旧 `qwen` 通道仍读取原有公开配置。
 选用厂商直连实施时，`implementation_provider=custom_api` 与 `direct_implementation={service,model}` 搭配生效。

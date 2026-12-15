@@ -66,6 +66,17 @@ class DesktopContract(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('solo/auto/rules/force', result.stderr)
             self.assertEqual(project.read_text(), mode)
+    def test_codex_agy_review_packaging_and_ui_scope(self):
+        build = (ROOT/'apps/macos/build-app.sh').read_text()
+        self.assertIn('scripts/agy_review_config.py', build)
+        view = (ROOT/'apps/macos/Sources/AIReviewBar/SettingsView.swift').read_text()
+        self.assertIn('if model.draft.host == "codex" {\n'
+                      '                                Text(ReviewService.title("qoder")).tag("qoder")\n'
+                      '                                Text(ReviewService.title("agy")).tag("agy")', view)
+        for field in ('codexAGYReviewModel', 'codexAGYReviewEffort'):
+            self.assertIn('$model.draft.' + field, view)
+        self.assertIn('if model.draft.host == "agy" && model.draft.agyReviewProvider == "codex"', view)
+
     def test_ui_mode_order_and_location(self):
         view = (ROOT/'apps/macos/Sources/AIReviewBar/SettingsView.swift').read_text()
         self.assertLess(view.index('Picker("主模型"'), view.index('modelPicker("主模型 ID"'))
@@ -809,8 +820,8 @@ for event in [
         self.assertNotIn('model.menuHost(', app)
         self.assertIn('"$source_dir/backend/agy_relay.py"', build)
         self.assertIn('"$source_dir/backend/relay_routes.py"', build)
-        self.assertIn('<key>CFBundleVersion</key><string>20</string>', build)
-        self.assertIn('<key>CFBundleShortVersionString</key><string>0.4.5</string>', build)
+        self.assertIn('<key>CFBundleVersion</key><string>21</string>', build)
+        self.assertIn('<key>CFBundleShortVersionString</key><string>0.4.6</string>', build)
 
     def test_subscription_settings_offer_models_and_keep_migration_save_separate(self):
         sources = ROOT / 'apps/macos/Sources/AIReviewBar'

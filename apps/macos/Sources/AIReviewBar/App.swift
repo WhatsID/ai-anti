@@ -85,6 +85,7 @@ extension AppModel {
         switch saved.channel {
         case "codex": detail = saved.reviewerModel.isEmpty ? "CLI 默认" : saved.reviewerModel
         case "qoder": detail = saved.qoderReviewLabel
+        case "agy": detail = saved.codexAGYReviewLabel
         case Draft.qwenTokenPlanChannel: detail = saved.missingQwenTokenPlanReview ? "未配置" : saved.reviewModel
         default: detail = saved.reviewModel
         }

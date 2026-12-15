@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from ai_anti_config import ConfigError, _relay_routes, agy_review, claude_review_tier, lookup
 
+from agy_review_config import ENV_KEYS, selection
 from qoder_review_models import MODEL_KEY, KIMI, select as qoder_selection
 
 CONFLICTS = ('ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL',
@@ -71,6 +72,8 @@ def resolve(config, channel, model, repo, families, executor=None, responses_url
             allow_official=True, relay='codex'):
     from token_plan_transport import contract
     contract(config, repo)
+    if channel == 'agy' and (relay != 'codex' or not allow_official):
+        raise ConfigError('AGY review requires the Codex host')
     if relay == 'claude':
         if channel not in (None, *OFFICIAL_TIERS):
             raise ConfigError('Claude review.py requires --channel official_api or qwen_token_plan when specified')
@@ -92,6 +95,16 @@ def resolve(config, channel, model, repo, families, executor=None, responses_url
         check_official_overrides(model, executor, responses_url, tier)
         return resolve_official_selection(config, selected, repo, route_channel=tier, relay=relay)
     stored = lookup(config, 'codex_relay.review_channel') if channel is None else channel
+    if stored == 'agy':
+        if not allow_official:
+            raise ConfigError('AGY review requires the Codex host; explicitly select a supported channel')
+        if executor is not None or responses_url is not None:
+            raise ConfigError('AGY review rejects Qwen executor/Responses overrides')
+        model, effort = selection(lookup(config, 'codex_relay.agy_review_model') if model is None else model,
+                                  lookup(config, 'codex_relay.agy_review_effort'), ConfigError)
+        return dict(channel='agy', executor='agy', wire_api='agy-cli', relay='codex',
+                    requested_model=model, configured_model=model, cli_model=model,
+                    requested_reasoning_effort=effort, pattern=None)
     if stored in OFFICIAL_TIERS:
         if allow_official:
             return resolve_official(config, repo, model, executor, responses_url, channel=stored)
@@ -100,7 +113,7 @@ def resolve(config, channel, model, repo, families, executor=None, responses_url
         stored = 'qwen'  # Claude's shared diagnostic entry retains the legacy API route.
     channel = 'claude' if stored is None else stored
     if not isinstance(channel, str) or channel not in ('claude', 'qwen', 'qoder'):
-        raise ConfigError('codex_relay.review_channel must be claude, qwen, qoder, official_api or qwen_token_plan')
+        raise ConfigError('codex_relay.review_channel must be claude, qwen, qoder, agy, official_api or qwen_token_plan')
     if channel != 'qwen' and (executor is not None or responses_url is not None):
         raise ConfigError('executor/Responses overrides require Qwen Codex')
     if channel == 'claude':
@@ -165,12 +178,12 @@ def qwen_route(config, model, repo, executor=None, responses_url=None):
 def evidence(channel):
     value = {key: channel[key] for key in ('channel', 'configured_model', 'requested_model', 'cli_model')}
     value.update(executor=channel.get('executor', 'claude'), wire_api=channel.get('wire_api', 'anthropic'))
-    if value['executor'] == 'codex':
+    if value['executor'] in ('codex', 'agy'):
         value.update(actual_model=None, model_evidence='requested_only')
     for key in ('service', 'relay', 'route_channel', 'legacy_selection'):
         if key in channel:
             value[key] = channel[key]
-    if channel.get('requested_reasoning_effort') is not None:
+    if value['executor'] == 'agy' or channel.get('requested_reasoning_effort') is not None:
         value['requested_reasoning_effort'] = channel['requested_reasoning_effort']
     if channel.get('_transport') and 'token_plan_accounts' in channel:
         value['token_plan_accounts'] = channel['_transport'].evidence()
@@ -180,6 +193,8 @@ def evidence(channel):
 def child_environment(channel):
     if channel['channel'] == 'claude':
         return None
+    if channel['channel'] == 'agy':
+        return {key: value for key, value in os.environ.items() if key in ENV_KEYS}
     if channel['channel'] == 'qoder':
         env = dict(os.environ)
         for key in list(env):

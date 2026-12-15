@@ -12,13 +12,13 @@ import sys
 import tempfile
 import time
 import uuid
-from config_store import OFFICIAL_TIERS, StoreError, model, effective_executor, qoder_models
+from config_store import OFFICIAL_TIERS, StoreError, model, effective_executor, qoder_models, CODEX_AGY_FIELDS, agy_review_config
 import model_services as services
 import relay_routes
 
 OPTIONAL_SAVE_KEYS = ('dual_plan_enabled', 'agy_dual_plan_enabled', 'agy_review_model', 'agy_implementation_model',
                       'agy_review_route', 'agy_implementation_route', 'qwen_token_plan_review',
-                      'claude_qwen_token_plan_review', qoder_models.MODEL_FIELD)
+                      'claude_qwen_token_plan_review', qoder_models.MODEL_FIELD, *CODEX_AGY_FIELDS)
 API_REVIEW_CHANNELS = ('qwen', *OFFICIAL_TIERS)
 CLI_PROBE_NAMES = ('claude', 'codex', 'agy', 'qodercli')
 SEMVER_RE = re.compile(r'\b([0-9]+\.[0-9]+\.[0-9]+)\b')
@@ -437,6 +437,7 @@ def local(store, source=None):
         claude_official_impl = dict(v['claude_qwen_token_plan_implementation'], service='token_plan')
     official_solo = solo and (codex_subscription or claude_review or claude_official_impl is not None)
     if v['channel'] == 'qoder' and v['host'] != 'codex': raise CheckError('Qoder 暂不支持 Claude 主模型')
+    agy_review = v['host'] == 'codex' and v['channel'] == 'agy' and not solo
     qoder_review = (qoder_models.select(v[qoder_models.MODEL_FIELD], CheckError)
                     if v['channel'] == 'qoder' else None)
     if not official_solo:
@@ -478,7 +479,9 @@ def local(store, source=None):
         validate_accounts(store, v)
     qoder_implementation = active_implementation and v['implementation_provider'] == 'qoder'
     names = {v['host']}
-    if api_review:
+    if agy_review:
+        names.add('agy')
+    elif api_review:
         names.add(review_executor(v))
     elif not official_solo and not (claude_official_impl and v['channel'] == 'same-family'):
         names.add('qodercli' if v['channel'] == 'qoder' else 'codex')
@@ -519,6 +522,8 @@ def local(store, source=None):
     review_detail = ''
     if api_review and (selection := official_review(v)):
         review_detail = '；评审：' + official_service_label(selection['service']) + ' · ' + selection['model']
+    if agy_review:
+        review_detail = '；评审：AGY · ' + (v['codex_agy_review_model'] or 'CLI 默认')
     if qoder_review is not None:
         review_detail = '；评审：Qoder · ' + qoder_review.actual_model
     return result('local', 'passed', '本地检查通过；实施：' + route + review_detail +
@@ -602,6 +607,35 @@ def qoder_evidence(status, manifest, selected):
     return selected.actual_model
 
 
+def agy_evidence(status, manifest, values):
+    model, effort = agy_review_config.selection(*(values.get(field) or None for field in CODEX_AGY_FIELDS))
+    expected = dict(status='completed', relay='codex', channel='agy', executor='agy',
+                    wire_api='agy-cli', material_transport='filesystem_read',
+                    requested_model=model, requested_reasoning_effort=effort)
+    for item in (status, manifest):
+        if not isinstance(item, dict) or any(item.get(key) != value for key, value in expected.items()):
+            raise ValueError()
+    if status.get('completed') is not True or manifest.get('mode') != 'diff':
+        raise ValueError()
+    stage = manifest['stages']['review']
+    required = sorted(block['path'] for source in manifest['sources']['review'].values() for block in source['blocks'])
+    if (set(manifest['stages']) != {'review'} or not isinstance(stage, dict)
+            or not SEMVER_RE.fullmatch(manifest['cli_version'])
+            or manifest['capabilities']['cli_version'] != manifest['cli_version']
+            or not required or stage['verified_reads'] != required
+            or not re.fullmatch('[0-9a-f]{64}', stage['log_sha256'])):
+        raise ValueError()
+    actual = status['actual_model']
+    identity = 'requested_only' if actual is None else 'cli_reported'
+    if actual is not None and (not isinstance(actual, str) or not agy_review_config.MODEL_ID.fullmatch(actual)
+                               or model and model != actual):
+        raise ValueError()
+    if (manifest['actual_model'] != actual or stage['model'] != actual
+            or any(item['model_evidence'] != identity for item in (status, manifest, stage))):
+        raise ValueError()
+    return actual
+
+
 def real(store, source=None, timeout=None):
     snapshot = store.read()
     v = snapshot['values']
@@ -660,6 +694,21 @@ def real(store, source=None, timeout=None):
                 actual = qwen_evidence(status, manifest, v)
             except (OSError, ValueError, KeyError):
                 raise CheckError('API 评审正式入口证据不完整或实际模型不匹配') from None
+        elif v['host'] == 'codex' and v['channel'] == 'agy':
+            cli = discover('agy')
+            env['PATH'] = str(Path(cli).parent) + os.pathsep + env['PATH']
+            argv = [sys.executable, str(root / 'adapters/codex/skills/claude-review/scripts/review.py'), 'diff',
+                    '--repo', str(repo), '--files', 'sample.txt', '--scale', '单用户本机合成检测，无部署',
+                    '--out', str(out), '--config', str(store.paths['ai']), '--relay', 'codex', '--channel', 'agy',
+                    '--timeout', str(timeout), '--idle-timeout', str(idle_timeout)]
+            if run(argv, repo, temp / 'runner.log', timeout=timeout+90, env=env) != 0:
+                raise CheckError('AGY 正式入口检测失败；日志已隐藏')
+            try:
+                status = json.loads((out / 'status.json').read_text())
+                manifest = json.loads((out / 'manifest.json').read_text())
+                actual = agy_evidence(status, manifest, v)
+            except (OSError, ValueError, TypeError, KeyError):
+                raise CheckError('AGY 正式入口证据不完整或实际模型不匹配') from None
         elif v['channel'] == 'qoder':
             selected = qoder_models.select(v[qoder_models.MODEL_FIELD], CheckError)
             argv = [sys.executable, str(root / 'adapters/codex/skills/claude-review/scripts/review.py'), 'diff',
@@ -711,6 +760,11 @@ def real(store, source=None, timeout=None):
         reply = result('real', 'passed', '合成评审检测通过；不代表业务评审全量验证', snapshot, actual)
         if agy and not api_review:
             reply['message'] += '；评审：' + agy_route_label(v['agy_review_route'])
+        if v['host'] == 'codex' and v['channel'] == 'agy':
+            reply.update(requested_model=status['requested_model'], model_evidence=status['model_evidence'])
+            reply['message'] += '；AGY · ' + (actual or status['requested_model'] or 'CLI 默认')
+            if actual is None:
+                reply['message'] += '（CLI 未报告实际模型）'
         if api_review:
             reply.update(token_plan_accounts=status.get('token_plan_accounts', dict(enabled=False)), requested_model=review_model(v), model_evidence='requested_only' if review_executor(v) == 'codex' else 'actual')
             if official_review(v):

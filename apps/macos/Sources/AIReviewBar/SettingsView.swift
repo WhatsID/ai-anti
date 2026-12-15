@@ -41,6 +41,7 @@ enum SettingsSummary {
         let model: String
         switch draft.channel {
         case "qoder": model = draft.qoderReviewLabel
+        case "agy": model = draft.codexAGYReviewLabel
         case "codex": model = draft.reviewerModel.isEmpty ? "CLI 默认" : draft.reviewerModel
         case Draft.qwenTokenPlanChannel: model = draft.missingQwenTokenPlanReview ? "未配置" : draft.reviewModel
         default: model = draft.reviewModel.isEmpty ? "未指定" : draft.reviewModel
@@ -132,6 +133,9 @@ struct SettingsView: View {
     @State private var customAgyImplementation = false
     private var isSolo: Bool { model.draft.mode == "solo" }
     private var invalidCustomModel: Bool {
+        (model.draft.host == "codex" && model.draft.channel == "agy" && !isSolo &&
+         (!ModelCatalog.validAGYReviewModel(model.draft.codexAGYReviewModel) ||
+          !ModelCatalog.agyReviewEfforts.contains(model.draft.codexAGYReviewEffort))) ||
         (customReview && !Draft.validModelID(model.draft.reviewerModel)) ||
         (customClaudeImplementation && model.draft.claudeImplementationProvider == "codex" && !Draft.validModelID(model.draft.claudeImplementationModel)) ||
         (customCodexImplementation && model.draft.implementationProvider == "codex" && !Draft.validModelID(model.draft.secondaryModel)) ||
@@ -306,6 +310,7 @@ struct SettingsView: View {
                             Text("千问 Token Plan").tag("token_plan")
                             if model.draft.host == "codex" {
                                 Text(ReviewService.title("qoder")).tag("qoder")
+                                Text(ReviewService.title("agy")).tag("agy")
                             }
                             Text("API 直连").tag(ReviewService.directGroup)
                             if model.draft.host != "agy" { Text(ReviewService.title("custom_api")).tag("custom_api") }
@@ -317,7 +322,7 @@ struct SettingsView: View {
                             }
                             if model.draft.channel == "qoder" && model.draft.host == "claude" { Text("已有 Qoder 配置（Claude 主模型暂不支持）").tag("qoder") }
                             if model.draft.channel == "codex" && model.draft.host == "codex" { Text("已有 Codex 配置（此主模型暂不支持）").tag("codex") }
-                            if !["codex", "qwen", "qoder", ReviewService.officialChannel, Draft.qwenTokenPlanChannel].contains(model.draft.channel) {
+                            if !["codex", "qwen", "qoder", "agy", ReviewService.officialChannel, Draft.qwenTokenPlanChannel].contains(model.draft.channel) {
                                 Text(ReviewService.title(model.draft.channel)).tag(model.draft.channel)
                             }
                         }.disabled(isSolo || (model.draft.host == "agy" && !model.draft.agyRelayError.isEmpty))
@@ -330,6 +335,24 @@ struct SettingsView: View {
                                              options: model.reviewerOptions, custom: $customAgyReview)
                                 .disabled(isSolo || !model.draft.agyRelayError.isEmpty)
                             note("思考深度（只读）：\(model.draft.agyReviewEffort.isEmpty ? "CLI 默认" : model.draft.agyReviewEffort)")
+                        } else if model.draft.host == "codex" && model.draft.channel == "agy" {
+                            field("评审模型 ID") {
+                                TextField("留空使用 CLI 默认", text: $model.draft.codexAGYReviewModel).disabled(isSolo)
+                            }
+                            field("思考深度") {
+                                Picker("思考深度", selection: $model.draft.codexAGYReviewEffort) {
+                                    ForEach(ModelCatalog.agyReviewEfforts, id: \.self) { effort in
+                                        Text(effort.isEmpty ? "CLI 默认" : effort).tag(effort)
+                                    }
+                                    if !ModelCatalog.agyReviewEfforts.contains(model.draft.codexAGYReviewEffort) {
+                                        Text("无效配置：" + model.draft.codexAGYReviewEffort).tag(model.draft.codexAGYReviewEffort)
+                                    }
+                                }.disabled(isSolo)
+                            }
+                            if !model.draft.codexAGYReviewError.isEmpty {
+                                note(model.draft.codexAGYReviewError)
+                            }
+                            note("使用现有 AGY CLI 登录。评审要求该 CLI 配置无 MCP 服务器和插件。")
                         } else if model.draft.channel == "codex" {
                             codexModelPicker("评审模型", selection: $model.draft.reviewerModel,
                                              options: model.reviewerOptions, custom: $customReview).disabled(isSolo)
@@ -393,10 +416,12 @@ struct SettingsView: View {
                                 Text(model.reviewExecutorLabel).tag(model.draft.channel)
                             }.disabled(true)
                         }
-                        field("评审模型ID") {
-                            Picker("评审模型ID", selection: .constant(reviewModelID)) {
-                                Text(reviewModelID).tag(reviewModelID)
-                            }.disabled(true)
+                        if !(model.draft.host == "codex" && model.draft.channel == "agy") {
+                            field("评审模型ID") {
+                                Picker("评审模型ID", selection: .constant(reviewModelID)) {
+                                    Text(reviewModelID).tag(reviewModelID)
+                                }.disabled(true)
+                            }
                         }
                         if model.executorMigrationPending { note("保存后 Qwen 评审改用 Responses 地址") }
                         if model.draft.host == "claude" {

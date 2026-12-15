@@ -38,6 +38,8 @@
     "review_channel": "claude",
     "qoder_review_model": null,
     "qoder_review_effort": null,
+    "agy_review_model": null,
+    "agy_review_effort": null,
     "qwen_token_plan_review": null,
     "secondary_model": null,
     "qwen_executor": "claude",

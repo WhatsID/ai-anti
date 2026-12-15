@@ -17,16 +17,22 @@ import implementation_models
 import relay_routes
 try:
     import qoder_review_models as qoder_models
+    import agy_review_config
 except ModuleNotFoundError as exc:
-    if exc.name != 'qoder_review_models':
+    if exc.name not in ('qoder_review_models', 'agy_review_config'):
         raise
     scripts = Path(__file__).resolve().parents[3] / 'adapters/codex/skills/claude-review/scripts'
     sys.path.insert(0, str(scripts))
     try:
         import qoder_review_models as qoder_models
+        import agy_review_config
     finally:
         sys.path.pop(0)
 import token_plan_accounts as accounts
+
+def agy_review_field(value):
+    return '' if value is None else value if isinstance(value, str) else json.dumps(value)
+
 
 def token_plan_model(value):
     try:
@@ -40,9 +46,11 @@ HOSTS = ('claude', 'codex', 'agy')
 OFFICIAL_TIERS = (services.OFFICIAL_CHANNEL, services.QWEN_TOKEN_PLAN_CHANNEL)
 REVIEW_CHANNEL_UPDATES = {
     'claude': ('codex', 'qwen', *OFFICIAL_TIERS),
-    'codex': ('qwen', 'qoder', *OFFICIAL_TIERS),
+    'codex': ('qwen', 'qoder', 'agy', *OFFICIAL_TIERS),
 }
-REVIEW_CHANNEL_UPDATE_ERROR = '支持 Claude→Codex/Qwen/official_api/qwen_token_plan、Codex→Qwen/Qoder/official_api/qwen_token_plan'
+REVIEW_CHANNEL_UPDATE_ERROR = '支持 Claude→Codex/Qwen/official_api/qwen_token_plan、Codex→Qwen/Qoder/AGY/official_api/qwen_token_plan'
+CODEX_AGY_FIELDS = ('codex_agy_review_model', 'codex_agy_review_effort')
+AGY_FIELDS = ('agy_review_model', 'agy_review_effort')
 CODEX_MODELS = ('gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna')
 FINGERPRINT_LABELS = {
     'ai': 'ai-anti 配置',
@@ -451,6 +459,14 @@ class Store:
             values[qoder_models.MODEL_FIELD] = ''  # Keep invalid selections visible and repairable.
         values['qoder_review_models'] = [dict(id=selected.selection, label=selected.actual_model)
                                         for selected in qoder_models.CHOICES]
+        for field, key in zip(CODEX_AGY_FIELDS, AGY_FIELDS):
+            raw = relay.get(key)
+            values[field] = agy_review_field(raw)
+        try:
+            agy_review_config.selection(*(relay.get(key) for key in AGY_FIELDS), error=StoreError)
+            values['codex_agy_review_error'] = ''
+        except StoreError as exc:
+            values['codex_agy_review_error'] = str(exc)
         plan, plan_error = None, ''
         try:
             plan = dual_plan.parse(ai, StoreError)
@@ -486,6 +502,8 @@ class Store:
             if not isinstance(values[key], str):
                 raise StoreError('配置字段类型无效：' + key)
         supported = ('claude', 'codex', 'qwen', 'qoder', 'same-family', *OFFICIAL_TIERS)
+        if host == 'codex':
+            supported += ('agy',)
         if values['channel'] not in supported:
             raise StoreError('评审通道配置无效')
         paths = values['credential_paths']
@@ -741,6 +759,18 @@ class Store:
                 relay[field] = selected
         if host == 'codex' and relay.get('review_channel') == 'qoder':
             qoder_models.select(relay.get(field), StoreError)
+        for index, (field, key) in enumerate(zip(CODEX_AGY_FIELDS, AGY_FIELDS)):
+            if field not in values or values[field] == agy_review_field(relay.get(key)):
+                continue
+            value = values[field]
+            if value in ('', None):
+                relay.pop(key, None)
+            else:
+                args = (value, None) if index == 0 else (None, value)
+                agy_review_config.selection(*args, error=StoreError)
+                relay[key] = value
+        if host == 'codex' and relay.get('review_channel') == 'agy' and values['mode'] != 'solo':
+            agy_review_config.selection(*(relay.get(key) for key in AGY_FIELDS), error=StoreError)
         updated_channels = review.get('channels', channels)
         if (updated_channels and updated_channels[0] == services.OFFICIAL_CHANNEL and claude_review is None
                 and (original_channels['claude'] != services.OFFICIAL_CHANNEL or stored_review is not None)):

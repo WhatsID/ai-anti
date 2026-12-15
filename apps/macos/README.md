@@ -81,6 +81,8 @@ Claude 首选 Codex 或官方路由且回退含 `qwen` 时，如旧通道的 Res
 
 实施可选 Claude Code 实施代理、Codex（指定模型）、订阅或 API 直连。`claude_relay.implementation` 在订阅时保存 `{provider: "qwen_token_plan", model}`，在 API 直连时保存 `{provider: "official_api", service, model}`。订阅实施与 AGY 共用五个型号和 Responses 双槽，厂商实施使用 Chat Completions。设置草稿在订阅和厂商之间切换时保留各自型号，保存时只写当前实施路由。切回实施代理只移除实施节。「检查配置」按路由验证端点、凭证和 CLI 版本。`solo` 下配置官方或订阅路由时只探测 Claude CLI。「测试评审模型」使用隔离合成材料，结果标明服务与请求模型。
 
+Codex 主模型可在「评审服务」选择 AGY，沿用本机 AGY CLI 登录。可自填模型 ID、选择思考深度，留空使用 CLI 默认。该通道要求 AGY CLI 配置无 MCP 服务器和插件。真实检测用合成 diff 验证读取和协议，CLI 未报告模型时显示身份未知。AGY 主模型的 Codex 评审仍使用自己的设置。
+
 Codex 的订阅评审保存 `codex_relay.review_channel = "qwen_token_plan"` 和 `codex_relay.qwen_token_plan_review = {model}`。API 直连保存 `review_channel = "official_api"` 和 `official_review = {service, model}`。两项选择独立于彼此、共享旧 API 和实施。旧 API 通道沿用 Claude 与 Codex 共享的服务、模型和凭证配置，两种协议地址独立。切换执行模型会保留已存密钥。取消放弃草稿，保存失败保留草稿，保存仅影响下次调用。菜单栏显示已保存的主模型、评审服务、实施服务与协作模式。
 
 设置检测到旧版 `official_api + service: token_plan` 时会提示迁移。无需更改其他选项即可点击「保存」。保存前仍可检测旧路由，读取和后台轮询不会写入配置。「恢复上次保存」会原样恢复旧写法。旧插件通道 `qwen` 保留原路由，Codex 在该通道使用订阅时可通过改选评审型号切入独立通道。

@@ -110,7 +110,7 @@ live; offline fixtures do not establish live success.
 
 ## Channel selection
 
-The Skill name remains `claude-review`. Select `--channel claude|qwen|qoder|qwen_token_plan|official_api`. Explicit CLI
+The Skill name remains `claude-review`. Select `--channel claude|qwen|qoder|agy|qwen_token_plan|official_api`. Explicit CLI
 selection wins over `codex_relay.review_channel`, whose missing/null default is `claude`.
 `review.channels` only routes the Claude-led workflow. Invalid types or values fail closed.
 Qwen reuses `plugins.qwen.model`, `base_url`, and `credential_paths`; it requires a valid
@@ -252,6 +252,29 @@ that reasoning effort caused observed live silence, or that live latency is fixe
 至多一条精确 `WARNING: proceeding, even though we could not create PATH aliases: Operation not permitted (os error 1)`。
 告警进入 capabilities 与既有 warnings 输出，原始日志及哈希保留；其他噪声、重复或
 非零退出仍拒绝。此例外不用于正式 JSONL，也不证明受限环境的 exec 可运行。
+
+## AGY reviewer under a Codex host
+
+Select `--relay codex --channel agy` or save `codex_relay.review_channel=agy`.
+Explicit `--model` takes precedence over `codex_relay.agy_review_model`. Model IDs are
+1–128 ASCII letters, numbers, or `._:/-`, beginning with a letter or number.
+`codex_relay.agy_review_effort` accepts `low`, `medium`, `high`, `xhigh`, or `max`.
+Missing/null values use AGY CLI defaults. The local `agy` CLI uses its existing login
+and requires a profile with no configured MCP servers or installed plugins.
+
+AGY receives each stage's authorized frozen material in a fresh private directory
+with `--mode plan --sandbox`. The runner verifies complete built-in `read_file`
+coverage and rejects extra tools, denied actions and material changes. These controls
+do not provide operating-system file or network isolation. Confirm authorization for
+the selected material, including the tracked-path and status inventory, before
+sending it. Host approval for external CLI execution still applies. AGY 1.5.31
+disables plan command expansion when passed `--disable-slash-commands`; the runner
+uses a fixed prompt prefix and requires the plan-mode init evidence.
+
+An omitted CLI model identity is recorded as `actual_model=null` and
+`model_evidence=requested_only`, with a warning about the requested or CLI default
+model. Explicitly reported conflicts fail the run. No alternate reviewer is selected.
+To roll back, select the previous review channel before reverting the code.
 
 ## Qoder subscription reviewer (explicit opt-in)
 

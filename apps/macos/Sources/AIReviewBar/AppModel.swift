@@ -27,6 +27,13 @@ struct Draft: Equatable {
     var primaryModel = ""
     var channel = "codex"
     var reviewerModel = ""
+    var codexAGYReviewModel = ""
+    var codexAGYReviewEffort = ""
+    var codexAGYReviewError = ""
+    var codexAGYReviewLabel: String {
+        let name = codexAGYReviewModel.isEmpty ? "CLI 默认" : codexAGYReviewModel
+        return codexAGYReviewEffort.isEmpty ? name : name + " · " + codexAGYReviewEffort
+    }
     var qoderReviewModel = ModelCatalog.defaultQoderReview.id
     var qoderReviewOptions = [ModelCatalog.defaultQoderReview]
     var qoderReviewLabel: String {
@@ -94,9 +101,15 @@ struct Draft: Equatable {
     var missingQwenTokenPlanReview: Bool { channel == Self.qwenTokenPlanChannel && reviewModel.isEmpty }
     var qwenModel: String { get { profile.model } set { profile.model = newValue } }
     var reviewModel: String {
-        get { channel == "qoder" ? qoderReviewModel : activeOfficialReview?.model ?? (missingOfficialReview ? "" : qwenModel) }
+        get {
+            if channel == "agy" { return codexAGYReviewModel }
+            if channel == "qoder" { return qoderReviewModel }
+            return activeOfficialReview?.model ?? (missingOfficialReview ? "" : qwenModel)
+        }
         set {
-            if channel == "qoder" {
+            if channel == "agy" {
+                codexAGYReviewModel = newValue
+            } else if channel == "qoder" {
                 qoderReviewModel = newValue
             } else if channel == Self.qwenTokenPlanChannel {
                 qwenTokenPlanReviewModels[host] = newValue.isEmpty ? nil : newValue
@@ -483,6 +496,8 @@ struct Draft: Equatable {
             add(.codex, "评审")
         case (.claude, "same-family"), (.codex, "claude"):
             add(.claude, "评审")
+        case (.codex, "agy"):
+            add(.agy, "评审")
         case (.codex, "qoder"):
             add(.qodercli, "评审")
         default:
@@ -520,6 +535,7 @@ struct Draft: Equatable {
         switch draft.channel {
         case "qwen", ReviewService.officialChannel, Draft.qwenTokenPlanChannel: return "Codex CLI · Responses"
         case "qoder": return "Qoder CLI"
+        case "agy": return "AGY CLI"
         default: return "Codex CLI"
         }
     }
@@ -543,6 +559,7 @@ struct Draft: Equatable {
         switch saved.channel {
         case "codex": detail = saved.reviewerModel.isEmpty ? "CLI 默认" : saved.reviewerModel
         case "qoder": detail = saved.qoderReviewLabel
+        case "agy": detail = saved.codexAGYReviewLabel
         case "qwen", ReviewService.officialChannel: detail = "Responses · " + saved.reviewModel
         case Draft.qwenTokenPlanChannel: detail = saved.reviewModel.isEmpty ? "未配置" : saved.reviewModel
         default: detail = saved.qwenModel
@@ -633,7 +650,7 @@ struct Draft: Equatable {
         } else if ReviewService.api.contains(service) && draft.host != "agy" {
             draft.activeAPI = service
             draft.channel = "qwen"
-        } else if (service == "qoder" && draft.host == "codex") || (service == "codex" && draft.host != "codex") {
+        } else if (["qoder", "agy"].contains(service) && draft.host == "codex") || (service == "codex" && draft.host != "codex") {
             draft.channel = service
         } else {
             return
@@ -923,6 +940,9 @@ struct Draft: Equatable {
                 }
             }
         }
+        d.codexAGYReviewModel = text("codex_agy_review_model")
+        d.codexAGYReviewEffort = text("codex_agy_review_effort")
+        d.codexAGYReviewError = text("codex_agy_review_error")
         d.qoderReviewModel = v["qoder_review_model"] as? String ?? ModelCatalog.defaultQoderReview.id
         if let options = v["qoder_review_models"] as? [[String: String]] {
             d.qoderReviewOptions = options.compactMap { option in
@@ -1057,6 +1077,12 @@ struct Draft: Equatable {
             return
         }
         var values = draft.dictionary
+        if draft.codexAGYReviewModel != saved.codexAGYReviewModel {
+            values["codex_agy_review_model"] = draft.codexAGYReviewModel
+        }
+        if draft.codexAGYReviewEffort != saved.codexAGYReviewEffort {
+            values["codex_agy_review_effort"] = draft.codexAGYReviewEffort
+        }
         if draft.qoderReviewModel != saved.qoderReviewModel {
             values["qoder_review_model"] = draft.qoderReviewModel
         }

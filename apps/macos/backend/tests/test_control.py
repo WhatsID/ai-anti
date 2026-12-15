@@ -9,7 +9,7 @@ import tomllib
 import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from config_store import Store, StoreError, atomic, edit_toml, encode
+from config_store import CODEX_AGY_FIELDS, Store, StoreError, atomic, edit_toml, encode
 from control import dispatch
 import agy_relay
 import model_services
@@ -29,10 +29,34 @@ class StoreTests(unittest.TestCase):
         atomic(self.store.paths[key], value if isinstance(value,bytes) else json.dumps(value).encode())
     def save(self, **changes):
         snap = self.snapshot()
-        omitted = {*agy_relay.CHANGE_KEYS, 'claude_qwen_token_plan_review', 'qwen_token_plan_review'}
+        omitted = {*agy_relay.CHANGE_KEYS, 'claude_qwen_token_plan_review', 'qwen_token_plan_review', *CODEX_AGY_FIELDS}
         v = {k: val for k, val in snap['values'].items() if k not in omitted}
         v.update(changes)
         return self.store.save(v, snap['fingerprints'])
+
+    def test_codex_agy_settings_round_trip_and_dormant_preferences(self):
+        reverse = {'review': {'provider': 'codex', 'model': 'reverse-fixture'}}
+        self.write('ai', {'desktop': {'primary_host': 'codex'}, 'agy_relay': reverse,
+                          'codex_relay': {'review_channel': 'qoder', 'agy_review_model': ['invalid']}})
+        self.save(mode='force')
+        self.assertEqual(json.loads(self.store.raw('ai'))['codex_relay']['agy_review_model'], ['invalid'])
+        self.assertIn('ASCII model ID', self.snapshot()['values']['codex_agy_review_error'])
+        self.save(channel='agy', codex_agy_review_model='fixture/model', codex_agy_review_effort='high')
+        reopened = Store(self.root).read()['values']
+        self.assertEqual((reopened['channel'], reopened['codex_agy_review_model'],
+                          reopened['codex_agy_review_effort']), ('agy', 'fixture/model', 'high'))
+        self.save(channel='qoder')
+        self.save(host='claude', channel='codex')
+        self.save(host='codex', channel='agy')
+        self.assertEqual(self.snapshot()['values']['codex_agy_review_model'], 'fixture/model')
+        self.save(codex_agy_review_model='', codex_agy_review_effort='')
+        data = json.loads(self.store.raw('ai'))
+        self.assertNotIn('agy_review_model', data['codex_relay'])
+        self.assertNotIn('agy_review_effort', data['codex_relay'])
+        self.assertEqual(data['agy_relay'], reverse)
+        self.assertFalse(self.store.paths['secrets'].exists())
+        with self.assertRaisesRegex(StoreError, '评审通道|支持 Claude'):
+            self.save(host='claude', channel='agy')
 
     def test_qoder_review_selection_round_trip_and_legacy_save(self):
         self.write('ai', {'desktop': {'primary_host': 'codex'},

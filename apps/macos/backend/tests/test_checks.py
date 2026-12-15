@@ -40,6 +40,48 @@ class CheckTests(unittest.TestCase):
         link.symlink_to(checkout / AGY_PLUGIN, target_is_directory=True)
         return link
 
+    def test_codex_agy_real_check_uses_discovered_cli_and_validates_evidence(self):
+        store = Store(self.root)
+        relay = dict(review_channel='agy', agy_review_model='fixture', agy_review_effort='medium')
+        atomic(store.paths['ai'], json.dumps(dict(desktop={'primary_host': 'codex'}, codex_relay=relay)).encode())
+        cli = self.root / '.local/bin/agy'
+        evidence = dict(channel='agy', executor='agy', relay='codex', wire_api='agy-cli',
+                        material_transport='filesystem_read', status='completed', requested_model='fixture',
+                        requested_reasoning_effort='medium', actual_model=None, model_evidence='requested_only')
+        stage = dict(model=None, model_evidence='requested_only', verified_reads=['chunks/000/001.txt'],
+                     log_sha256='0'*64)
+        manifest = dict(evidence, mode='diff', cli_version='1.5.31', capabilities={'cli_version': '1.5.31'},
+                        stages={'review': stage}, sources={'review': {'sample.txt': {
+                            'blocks': [{'path': 'chunks/000/001.txt'}]}}})
+        def run(argv, cwd, log, **kwargs):
+            if argv[0] != sys.executable:
+                return 0
+            self.assertEqual(kwargs['env']['PATH'].split(os.pathsep)[0], str(cli.parent))
+            self.assertEqual(argv[argv.index('--channel') + 1], 'agy')
+            self.assertEqual(argv[argv.index('--config') + 1], str(store.paths['ai']))
+            out = Path(argv[argv.index('--out') + 1]); out.mkdir()
+            (out / 'status.json').write_text(json.dumps(dict(evidence, completed=True)))
+            (out / 'manifest.json').write_text(json.dumps(manifest))
+            return 0
+        with patch.dict(os.environ, {'PATH': '/usr/bin:/bin'}), \
+             patch('checks.discover', side_effect=lambda name: str(cli) if name == 'agy' else name), \
+             patch('checks.run', side_effect=run):
+            local = checks.local(store, ROOT)
+            self.assertIn('AGY · fixture', local['message'])
+            actual = checks.real(store, ROOT)
+            self.assertIsNone(actual['actual_model'])
+            self.assertEqual(actual['model_evidence'], 'requested_only')
+            for field, value in (('requested_reasoning_effort', 'max'), ('executor', 'claude'),
+                                 ('actual_model', 'fixture'), ('stages', {})):
+                with self.subTest(field=field):
+                    saved, manifest[field] = manifest[field], value
+                    with self.assertRaisesRegex(checks.CheckError, '证据不完整'):
+                        checks.real(store, ROOT)
+                    manifest[field] = saved
+            stage['verified_reads'].clear()
+            with self.assertRaisesRegex(checks.CheckError, '证据不完整'):
+                checks.real(store, ROOT)
+
     def test_subscription_local_checks_trusted_address_credentials_accounts_and_version(self):
         store = Store(self.root)
         profiles = {name: model_services.blank(name) for name in model_services.IDS}

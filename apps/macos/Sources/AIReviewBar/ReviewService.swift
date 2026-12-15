@@ -68,6 +68,7 @@ enum ReviewService {
         case "custom_api": return "自定义 API"
         case "qwen", "kimi", "deepseek": return title(directGroup) + "（" + vendorTitle(id) + "）"
         case "qoder": return "Qoder 订阅"
+        case "agy": return "AGY"
         case "codex": return "Codex"
         default: return "已有配置：" + id
         }

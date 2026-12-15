@@ -9,7 +9,7 @@ import shutil
 import sys
 import time
 
-from ai_anti_config import ConfigError, load as load_config, model_families
+from ai_anti_config import ConfigError, load as load_config, model_families, review_limits
 from problem_material import directory, load_bundle, freeze
 from problem_result import validate_result, previous_round, reserve_previous, report
 from review_material import MaterialError, no_symlink, sha
@@ -37,14 +37,14 @@ def parser():
     p.add_argument('--bundle', required=True)
     p.add_argument('--out', required=True)
     p.add_argument('--config-base', default=str(Path.cwd()))
-    p.add_argument('--channel', choices=('claude', 'qwen', 'qoder', 'official_api', 'qwen_token_plan'))
+    p.add_argument('--channel', choices=('claude', 'qwen', 'qoder', 'agy', 'official_api', 'qwen_token_plan'))
     p.add_argument('--host', choices=('codex', 'claude'), default='codex')
     p.add_argument('--model')
     p.add_argument('--qwen-executor', choices=('claude', 'codex'))
     p.add_argument('--responses-base-url')
     p.add_argument('--timeout', type=int)
     p.add_argument('--max-retries', type=int, choices=(0, 1, 2), default=2)
-    p.add_argument('--idle-timeout', type=int, default=900)
+    p.add_argument('--idle-timeout', type=int)
     p.add_argument('--max-output-bytes', type=int)
     p.add_argument('--round', type=int, choices=(1, 2), default=1)
     p.add_argument('--previous')
@@ -87,7 +87,7 @@ def prepare_prompt(stage, sources, channel, logs, authority, mode, manifest):
         else:
             write_json(logs / (mode + '.mcp.json'), mcp_config(registry_path))
     # Reuse transport instructions only; diagnostic semantics replace plan/diff text.
-    prompt = make_prompt('inventory', required_files(sources), authority, '问题复核；无自动执行', sources, registry)
+    prompt = make_prompt('inventory', required_files(sources), authority, '问题复核；无自动执行', sources, registry, agy=channel['channel'] == 'agy')
     prompt = prompt.rsplit('\n\n', 1)[0]
     prompt += '\n\nProblem review stage: ' + mode
     prompt += ('\n不读分析结论。独立列出候选解释、证据、排除判据、反证和待验证项，不声称根因已证实。'
@@ -109,7 +109,12 @@ def main():
         config_base = directory(args.config_base, '--config-base')
         channel = resolve(config, args.channel, args.model, config_base, families,
                           args.qwen_executor, args.responses_base_url, allow_official=args.host == 'codex')
+        agy = channel['channel'] == 'agy'
+        if agy:
+            args.timeout, args.idle_timeout = review_limits(config, args.timeout, args.idle_timeout)
         args.timeout = args.timeout if args.timeout is not None else (1800 if channel['channel'] == 'qwen' else 600)
+        if args.idle_timeout is None:
+            args.idle_timeout = 900
         args.max_output_bytes = args.max_output_bytes if args.max_output_bytes is not None else (8 if channel['channel'] == 'qwen' else 2) * 1024 * 1024
         if not (0 < args.timeout <= 3600 and 0 < args.idle_timeout <= 900 and 0 < args.max_output_bytes <= 8 * 1024 * 1024):
             raise MaterialError('invalid bounded resource limits')
@@ -140,7 +145,8 @@ def main():
         if args.prepare_only:
             manifest['status'] = 'prepared'
             write_json(output / 'manifest.json', manifest)
-            write_json(output / 'status.json', {'status': 'prepared', 'completed': False, **evidence(channel)})
+            write_json(output / 'status.json', {'status': 'prepared', 'completed': False,
+                                               'material_transport': manifest['material_transport'], **evidence(channel)})
             print(output)
             return 0
         reserve_previous(previous, output)
@@ -152,7 +158,12 @@ def main():
             write_config(channel, initial_registry, logs / 'independent.codex-config.json')
         env = child_environment(channel)  # No credential reads in prepare-only.
         runner, preflight, executor = run_stage, capability, 'claude'
-        if channel['channel'] == 'qoder':
+        if agy:
+            from agy_review_config import find_cli
+            from review_agy import run_stage as agy_run, capability as preflight
+            runner = partial(agy_run, snapshots=manifest['snapshots'], effort=channel['requested_reasoning_effort'])
+            executor = 'agy'
+        elif channel['channel'] == 'qoder':
             from review_qoder import run_stage as runner, capability as qoder_capability
             effort = channel['requested_reasoning_effort']
             preflight = partial(qoder_capability, reasoning_effort=effort, model=channel['cli_model'])
@@ -161,7 +172,7 @@ def main():
             from review_codex import run_stage as codex_run, capability as preflight
             runner, executor = partial(codex_run, channel=channel), 'codex'
             warnings.append('Codex Responses 身份仅为 requested_only，actual_model=null；服务端路由身份未证实。')
-        cli = shutil.which(executor)
+        cli = find_cli() if agy else shutil.which(executor)
         if not cli:
             raise RunError(executor + ' not found on PATH')
         manifest['capabilities'] = preflight(cli, logs, env=env, material_config=mcp_config(initial_registry) if initial_registry else None)
@@ -189,7 +200,7 @@ def main():
             sources = manifest['sources'][name]
             result = runner(cli, stage, prompt, logs / (name + '.jsonl'), channel['cli_model'],
                             args.timeout, args.idle_timeout, args.max_output_bytes,
-                            {channel['cli_model']: channel['pattern']}, env=env,
+                            None if agy else {channel['cli_model']: channel['pattern']}, env=env,
                             expected_model=channel['configured_model'] if channel['channel'] in ('qwen', 'qoder') else None,
                             required=source_labels(sources), registry_path=registry_path)
             raw_name = 'independent.md' if name == 'independent' else 'review.raw.txt'
@@ -205,6 +216,13 @@ def main():
                 findings = validate_result(result['result'], [e['id'] for e in source_manifest['evidence']])
         write_json(output / 'findings.json', findings)
         identity = {**evidence(channel), 'actual_model': result['model']}
+        if agy:
+            identity['model_evidence'] = result['model_evidence']
+            manifest.update(identity)
+            for name, stage in manifest['stages'].items():
+                if stage['model'] is None:
+                    warnings.append(name + ' 阶段未报告实际模型；' +
+                                    ('仅记录请求模型。' if channel['requested_model'] else 'CLI 默认模型身份未知。'))
         warnings.extend(name + ' 阶段纠正 Read 缺文件错误：' + str(len(item.get('read_recoveries', [])))
                         for name, item in manifest['stages'].items() if item.get('read_recoveries'))
         warnings.extend(name + ' 阶段经 ' + str(item['retry_count']) + ' 次暂态重试后成功'
@@ -219,6 +237,7 @@ def main():
         write_json(output / 'manifest.json', manifest)
         write_json(output / 'status.json', {'status': 'completed', 'completed': True, **identity,
                     'attempts': attempt_summary(logs), 'warnings': warnings, 'limits': manifest['limits'],
+                    'material_transport': manifest['material_transport'],
                     'manifest_sha256': sha((output / 'manifest.json').read_bytes())})
         print(output)
         return 0

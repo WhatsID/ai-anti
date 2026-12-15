@@ -39,6 +39,7 @@ import Combine
         checkDualPlanAndReviewAddress(snapshot)
         checkOfficialRoutes(snapshot)
         checkQoderReview(snapshot)
+        checkCodexAGYReview(snapshot)
         checkClaudeOfficialRoutes(snapshot)
         checkQwenTokenPlanRoutes(snapshot)
         try! checkClaudeLegacyAndMissingOfficialReview()
@@ -1335,6 +1336,48 @@ import Combine
         model.refresh(); front.complete(.success(["values": values]))
         assert(model.requiredCLIs.first { $0.id == .codex }?.roles == ["回退评审"])
         print("PASS: checkQwenTokenPlanRoutes")
+    }
+
+    @MainActor static func checkCodexAGYReview(_ template: [String: Any]) {
+        let front = FakeClient()
+        let model = AppModel(foreground: front, background: FakeClient(), automatic: false)
+        var snapshot = template
+        var values = snapshot["values"] as! [String: Any]
+        values["codex_agy_review_model"] = "existing/model"
+        values["agy_review_model"] = "reverse-model"
+        snapshot["values"] = values
+        model.refresh(); front.complete(.success(snapshot))
+        model.switchReviewFamily("agy")
+        assert(model.draft.channel == "agy" && model.requiredCLINames == ["codex", "agy"])
+        model.draft.codexAGYReviewModel = "fixture/model"
+        model.draft.codexAGYReviewEffort = "high"
+        assert(model.draft.agyReviewModel == "reverse-model")
+        model.switchReviewFamily("qoder")
+        model.switchReviewFamily("agy")
+        assert(model.draft.codexAGYReviewLabel == "fixture/model · high")
+        model.save()
+        let posted = front.requests.last?["values"] as! [String: Any]
+        assert(posted["codex_agy_review_model"] as? String == "fixture/model")
+        assert(posted["codex_agy_review_effort"] as? String == "high")
+        assert(posted["agy_review_model"] == nil)
+        values["channel"] = "agy"
+        values["codex_agy_review_model"] = "fixture/model"
+        values["codex_agy_review_effort"] = "high"
+        snapshot["values"] = values
+        front.complete(.success(snapshot))
+        assert(!model.dirty && model.title.contains("fixture/model · high"))
+        model.draft.mode = "solo"
+        assert(model.requiredCLINames == ["codex"])
+        model.save()
+        let solo = front.requests.last?["values"] as! [String: Any]
+        assert(solo["codex_agy_review_model"] == nil && solo["codex_agy_review_effort"] == nil)
+        front.complete(.success(snapshot))
+        model.switchHost("claude")
+        model.switchReviewFamily("agy")
+        assert(model.draft.channel != "agy")
+        assert(ModelCatalog.validAGYReviewModel("") && ModelCatalog.validAGYReviewModel("fixture/model"))
+        assert(!ModelCatalog.validAGYReviewModel("fixture\n") && !ModelCatalog.validAGYReviewModel("--flag"))
+        print("PASS: checkCodexAGYReview")
     }
 
     @MainActor static func checkQoderReview(_ template: [String: Any]) {

@@ -90,7 +90,7 @@ def require_full_reads(result, required, sources):
             labels.get(name, name) for name in missing), "incomplete_reads")
 
 
-def make_prompt(mode, required, rules, scale, sources, registry=None):
+def make_prompt(mode, required, rules, scale, sources, registry=None, *, agy=False):
     lines = [
         "你是独立的跨模型评审者。",
         "只读下列材料。先用 Read 完整读取 Required Read files 的每个文件及块（包括尾空行），不能省略任何块。Grep/Glob 不能替代 Read。按来源映射的顺序拼读分块；块本身无额外标题。不要尝试 shell、写入或越界。",
@@ -100,6 +100,12 @@ def make_prompt(mode, required, rules, scale, sources, registry=None):
         "项目部署规模：" + scale,
         rules,
     ]
+    if agy:
+        lines[1:3] = [
+            '只用内置 read_file 读取以下必读分块。逐块按来源映射的顺序阅读，包括空行；没有额外标题。'
+            '对每块优先使用完整读取（Path，不传范围）。空块标记仅说明源材料为空。',
+            '照抄必读路径。禁止调用其他工具，包括终端、写入、网页、连接器和子代理；禁止读取目录外或尝试纠正不存在的路径。',
+        ]
     if registry is not None:
         labels = []
         for mid, item in registry['materials'].items():
@@ -131,13 +137,13 @@ def parser(families=None):
     result.add_argument("--plan")
     result.add_argument("--scale", required=True)
     result.add_argument("--out", required=True)
-    result.add_argument("--channel", choices=("claude", "qwen", "qoder", "official_api", "qwen_token_plan"))
+    result.add_argument("--channel", choices=("claude", "qwen", "qoder", "agy", "official_api", "qwen_token_plan"))
     result.add_argument("--config", type=Path)
     result.add_argument("--relay", choices=("codex", "agy", "claude"), default="codex")
     result.add_argument("--qwen-executor", choices=("claude", "codex"))
     result.add_argument("--responses-base-url")
     result.add_argument("--model", default=None, help="Claude aliases: " +
-                        ','.join(sorted(families or MODEL_FAMILIES)) + "; " + MODEL_HELP)
+                        ','.join(sorted(families or MODEL_FAMILIES)) + "; AGY model ID; " + MODEL_HELP)
     result.add_argument("--timeout", type=int, default=None)
     result.add_argument("--max-retries", type=int, choices=(0, 1, 2), default=2)
     result.add_argument("--idle-timeout", type=int, default=None)
@@ -187,7 +193,7 @@ def prepare(args, repo, output, coretext, families, channel):
     review.mkdir(parents=True)
     manifest = {
         "status": "preparing", "mode": args.mode, **evidence(channel),
-        "model_family_pattern": channel["pattern"].pattern,
+        "model_family_pattern": channel["pattern"].pattern if channel["pattern"] else None,
         "limits": {"timeout": args.timeout, "idle_timeout": args.idle_timeout, "max_output_bytes": args.max_output_bytes},
         "scale": args.scale, "core_root": str(ROOT), "core_sha256": sha(coretext.encode("utf-8")),
         "discipline_sha256": sha(DISCIPLINE.read_bytes()), "repo": str(repo),
@@ -254,6 +260,7 @@ def main(argv=None):
         channel = resolve(config, args.channel, args.model, repo, families, args.qwen_executor,
                           args.responses_base_url, relay=args.relay)
         codex_executor = channel.get("executor") == "codex"
+        agy = channel["channel"] == "agy"
         args.timeout, args.idle_timeout = review_limits(config, args.timeout, args.idle_timeout)
         args.max_output_bytes = args.max_output_bytes if args.max_output_bytes is not None else (8 if channel["channel"] == "qwen" else 2) * 1024 * 1024
         check_arguments(args, argument_parser)
@@ -275,7 +282,7 @@ def main(argv=None):
                 write_config(channel, initial_registry_path, logs / (initial_stage.name + '.codex-config.json'))
             else:
                 write_json(logs / (initial_stage.name + '.mcp.json'), mcp_config(initial_registry_path))
-        initial_prompt = make_prompt(initial_mode, initial_required, rules, args.scale, initial_sources, initial_registry)
+        initial_prompt = make_prompt(initial_mode, initial_required, rules, args.scale, initial_sources, initial_registry, agy=agy)
         prompt_name = "inventory.prompt.txt" if args.mode == "plan" else "review.prompt.txt"
         (logs / prompt_name).write_text(initial_prompt, encoding="utf-8")
         manifest["prompt_sha256"] = {prompt_name: sha(initial_prompt.encode("utf-8"))}
@@ -292,11 +299,16 @@ def main(argv=None):
         if codex_executor:
             write_config(channel, initial_registry_path, logs / (initial_stage.name + '.codex-config.json'))
         env = child_environment(channel)
-        stage_families = {channel["cli_model"]: channel["pattern"]}
+        stage_families = None if agy else {channel["cli_model"]: channel["pattern"]}
         expected = channel["configured_model"] if channel["channel"] in ("qwen", "qoder") else None
         executor = "codex" if codex_executor else "claude"
         stage_run, preflight = run_stage, capability
-        if channel['channel'] == 'qoder':
+        if agy:
+            from agy_review_config import find_cli
+            from review_agy import run_stage as agy_run, capability as preflight
+            stage_run = partial(agy_run, snapshots=manifest['snapshots'], effort=channel['requested_reasoning_effort'])
+            executor = 'agy'
+        elif channel['channel'] == 'qoder':
             from review_qoder import run_stage as stage_run, capability as qoder_capability
             effort = channel['requested_reasoning_effort']
             preflight = partial(qoder_capability, reasoning_effort=effort, model=channel['cli_model'])
@@ -305,7 +317,7 @@ def main(argv=None):
             from review_codex import run_stage as codex_run, capability as preflight
             stage_run = partial(codex_run, channel=channel)
             warnings.append("Codex Responses 模型证据仅为 requested_only；actual_model=null，服务端路由身份未证实。")
-        claude = shutil.which(executor)
+        claude = find_cli() if agy else shutil.which(executor)
         if not claude:
             raise RunError(executor + " not found on PATH")
         manifest["capabilities"] = preflight(claude, logs, env=env, material_config=mcp_config(initial_registry_path) if initial_registry_path else None)
@@ -347,7 +359,7 @@ def main(argv=None):
                     write_config(channel, review_registry_path, logs / 'review.codex-config.json')
                 else:
                     write_json(logs / 'review.mcp.json', mcp_config(review_registry_path))
-            review_prompt = make_prompt("plan", review_required, rules, args.scale, review_sources, review_registry)
+            review_prompt = make_prompt("plan", review_required, rules, args.scale, review_sources, review_registry, agy=agy)
             manifest["prompt_sha256"]["review.prompt.txt"] = sha(review_prompt.encode("utf-8"))
             write_json(output / "manifest.json", manifest)
             second = stage_run(claude, review, review_prompt, logs / "review.jsonl", channel["cli_model"], args.timeout, args.idle_timeout, args.max_output_bytes, stage_families, env=env, expected_model=expected, required=source_labels(review_sources), registry_path=review_registry_path)
@@ -366,6 +378,14 @@ def main(argv=None):
                              for stage, items in read_recoveries.items() if items]
         recovery_warnings += [stage + " 阶段经 " + str(item["retry_count"]) + " 次暂态重试后成功"
                               for stage, item in manifest["stages"].items() if item.get("retry_count")]
+        identity = {**evidence(channel), 'actual_model': second['model']}
+        if agy:
+            identity['model_evidence'] = second['model_evidence']
+            manifest.update(identity)
+            for name, stage in manifest['stages'].items():
+                if stage['model'] is None:
+                    warnings.append(name + ' 阶段未报告实际模型；' +
+                                    ('仅记录请求模型。' if channel['requested_model'] else 'CLI 默认模型身份未知。'))
         if warnings or recovery_warnings:
             report = "".join("> 警告：" + item + "\n" for item in warnings + recovery_warnings) + "\n" + report
         (output / "report.md").write_text(report, encoding="utf-8")
@@ -373,7 +393,7 @@ def main(argv=None):
         manifest.update({"status": "completed", "actual_model": second["model"], "exit_reason": "verified result", "finished_at": time.time()})
         write_json(output / "manifest.json", manifest)
         write_json(output / "status.json", {"status": "completed", "completed": True, "out": str(output),
-                                            "attempts": attempt_summary(logs), "warnings": warnings, **evidence(channel), "actual_model": second["model"],
+                                            "attempts": attempt_summary(logs), "warnings": warnings, **identity,
                                             "limits": manifest["limits"], "material_transport": manifest["material_transport"], "read_recoveries": read_recoveries,
                                             "read_recovery_counts": {stage: len(items) for stage, items in read_recoveries.items()}})
         print(output)
